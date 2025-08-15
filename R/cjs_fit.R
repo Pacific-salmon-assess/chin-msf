@@ -8,6 +8,8 @@ library(tidyverse)
 library(cmdstanr)
 library(shinystan)
 library(loo)
+library(posterior)
+library(tidybayes)
 
 options(mc.cores = parallel::detectCores() - 1)
 set.seed(123)
@@ -30,7 +32,7 @@ mod <- cmdstan_model(
 
 # Set number of individuals and time bins
 nind <- 50
-n_occasions <- 10
+n_occasions <- 5
 
 # Minimal detection matrix: release only
 y_fake <- matrix(0, nind, n_occasions)
@@ -60,6 +62,85 @@ fit_prior <- mod$sample(
   fixed_param = TRUE,      # ✅ The key argument
   seed = 123
 )
+
+
+# Extract posterior draws for core parameters
+phi_draws <- fit_prior$draws(
+  variables = c("alpha_phi", "alpha_t_phi"),
+  format = "draws_df"
+)
+psi_draws <- fit_prior$draws(
+  variables = c("alpha_psi", "alpha_t_psi"),
+  format = "draws_df"
+)
+
+# Number of time steps — adjust if needed
+n_t <- fit_prior$metadata()$stan_variables$alpha_t_phi
+
+# Create long-form tibble of survival and exit probabilities
+posterior_long <- phi_draws %>%
+  select(.draw, alpha_phi, starts_with("alpha_t_phi")) %>%
+  pivot_longer(cols = starts_with("alpha_t_phi"),
+               names_to = "t", names_pattern = "alpha_t_phi\\[(\\d+)\\]",
+               values_to = "alpha_t_phi") %>%
+  left_join(
+    psi_draws %>%
+      pivot_longer(cols = starts_with("alpha_t_psi"),
+                   names_to = "t", names_pattern = "alpha_t_psi\\[(\\d+)\\]",
+                   values_to = "alpha_t_psi"),
+    by = c(".draw", "t")
+  ) %>% 
+  mutate(
+    t = as.integer(t),
+    phi = plogis(alpha_phi + alpha_t_phi),
+    psi = plogis(alpha_psi + alpha_t_psi),
+    surv_step = phi * (1 - psi)
+  ) 
+
+## INSUFFICIENT NUMBER OF UNIQUE VALUES NOT SAMPLING FULL PRIOR
+
+
+
+  group_by(.draw) %>%
+  arrange(t) %>%
+  mutate(
+    cum_surv = cumprod(surv_step)
+  ) %>%
+  ungroup() %>% 
+  glimpse()
+
+# Summarize posterior for plotting
+summarized <- posterior_long %>%
+  group_by(t) %>%
+  median_qi(phi, psi, surv_step, cum_surv, .width = c(0.5, 0.8, 0.95))
+
+# Example plot: cumulative survival with uncertainty intervals
+ggplot(summarized, aes(x = t, y = cum_surv)) +
+  geom_line(color = "black") +
+  geom_ribbon(aes(ymin = .lower, ymax = .upper), fill = "skyblue", alpha = 0.4) +
+  geom_ribbon(aes(ymin = .lower.80, ymax = .upper.80), fill = "skyblue", alpha = 0.6) +
+  geom_ribbon(aes(ymin = .lower.50, ymax = .upper.50), fill = "skyblue", alpha = 0.8) +
+  labs(
+    x = "Time step",
+    y = "Cumulative survival probability",
+    title = "Posterior estimate of cumulative survival (accounting for exit)"
+  ) +
+  theme_minimal()
+
+# Optional: Add individual step survival plot
+ggplot(summarized, aes(x = t, y = surv_step)) +
+  geom_line(color = "darkgreen") +
+  geom_ribbon(aes(ymin = .lower, ymax = .upper), fill = "lightgreen", alpha = 0.4) +
+  labs(
+    x = "Time step",
+    y = "Step survival probability",
+    title = "Per-interval survival (accounting for exit)"
+  ) +
+  theme_minimal()
+
+
+cumprod_mat <- t(apply(x[ , i, ], 1, cumprod))
+dimnames(cumprod_mat) = dims[1:2]
 
 
 ## FORMAT INPUT DATA -----------------------------------------------------------

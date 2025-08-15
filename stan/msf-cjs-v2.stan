@@ -1,4 +1,3 @@
-// This models is derived from section 12.3 of "Stan Modeling Language User's Guide and Reference Manual"
 // Based on models originally developed in chin-survival repo
 // Includes: stock RI, date covariate, year/stage specific survival and det prob
 

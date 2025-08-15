@@ -74,7 +74,7 @@ full_dets_locs <- full_dets %>%
   filter(!region == "deploy") %>%
   select(latitude, longitude, region, marine) %>%
   distinct()
-base_map <- readRDS(here::here("data", "generated_data", "base_map.RDS"))
+base_map <- readRDS(here::here("data", "base_map.RDS"))
 base_map +
   coord_fixed(xlim = c(-127.5, -122), ylim = c(47, 51)) +
   geom_point(data = full_dets_locs,
@@ -83,10 +83,8 @@ base_map +
              inherit.aes = FALSE, alpha = 0.6, shape = 21)
 
 
-source(here::here("R", "functions", "detection_history_utils.R"))
-
 array_key <- read.csv(
-  here::here("data", "generated_data", "surv_segment_key_2023.csv")
+  here::here("data", "surv_segment_key_2023.csv")
   ) %>% 
   # remove consideration that Puget Sound is terminal for south sound
   mutate(
@@ -147,7 +145,9 @@ for (i in 1:nrow(det_mat)) {
     }
   }
 }
-colnames(det_mat) <- c("release", "0-1", "1-5", "5-10", "10-15", "15-30", ">30")
+colnames(det_mat) <- paste(
+  "det_", c("release", "0-1", "1-5", "5-10", "10-15", "15-30", ">30"), sep = ""
+  )
 
 det_dat_out <- cbind(
   vemco_code = det_dat_wide$vemco_code, det_mat
@@ -155,11 +155,16 @@ det_dat_out <- cbind(
   left_join(
     ., 
     chin %>% 
-      select(vemco_code, date, fl, clip, stock_group, hook_loc, injury, 
+      select(vemco_code, yday, year, fl, clip, stock_group, hook_loc, injury, 
              scale_loss, fin_dam),
     by = "vemco_code"
   )
 
-saveRDS()
+saveRDS(
+  det_dat_out,
+  here::here(
+    "data", "detections_matrix.rds"
+  )
+)
 
 

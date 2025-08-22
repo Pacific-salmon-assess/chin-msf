@@ -6,67 +6,79 @@
 // === MODIFIED STAN MODEL FOR MULTISTATE DETECTION WITH POSTERIOR PREDICTIVE CHECKS ===
   // Observation states: 0 = none, 1 = system, 2 = terminal (exit or known mortality)
   // Latent states: 1 = alive in system, 2 = exited (including known death)
+  // Modified relative to v2 to include time varying psi (exit probability 
+  // increases with time) and intercept switches to hierarchical
   
-  functions {
-    int first_capture(array[] int y_i) {
-      for (k in 1:size(y_i))
-        if (y_i[k] == 1 || y_i[k] == 2)
-          return k;
-      return 0;
+functions {
+  int first_capture(array[] int y_i) {
+    for (k in 1:size(y_i))
+      if (y_i[k] == 1 || y_i[k] == 2)
+        return k;
+    return 0;
+  }
+
+  int last_capture(array[] int y_i) {
+    for (k_rev in 0:(size(y_i) - 1)) {
+      int k = size(y_i) - k_rev;
+      if (y_i[k] == 1 || y_i[k] == 2)
+        return k;
     }
-    
-    int last_capture(array[] int y_i) {
-      for (k_rev in 0:(size(y_i) - 1)) {
-        int k = size(y_i) - k_rev;
-        if (y_i[k] == 1 || y_i[k] == 2)
-          return k;
-      }
-      return 0;
-    }
+    return 0;
   }
+}
+
+data {
+  int<lower=0> nind;
+  int<lower=2> n_occasions;
+  array[nind, n_occasions] int<lower=-1,upper=2> y;
+  int<lower=1> nyear;
+  array[nind] int<lower=1,upper=nyear> year;
+  int<lower=1> nstock;
+  array[nind] int<lower=1,upper=nstock> stock;
+  vector[nind] tag_date_z;
+}
+
+transformed data {
+  int n_occ_minus_1 = n_occasions - 1;
+  array[nind] int<lower=0,upper=n_occasions> first;
+  array[nind] int<lower=0,upper=n_occasions> last;
+
+  for (i in 1:nind)
+    first[i] = first_capture(y[i]);
+  for (i in 1:nind)
+    last[i] = last_capture(y[i]);
   
-  data {
-    int<lower=0> nind;
-    int<lower=2> n_occasions;
-    array[nind, n_occasions] int<lower=-1,upper=2> y;
-    int<lower=1> nyear;
-    array[nind] int<lower=1,upper=nyear> year;
-    int<lower=1> nstock;
-    array[nind] int<lower=1,upper=nstock> stock;
-    vector[nind] tag_date_z;
-  }
-  
-  transformed data {
-    int n_occ_minus_1 = n_occasions - 1;
-    array[nind] int<lower=0,upper=n_occasions> first;
-    array[nind] int<lower=0,upper=n_occasions> last;
-    
-    for (i in 1:nind)
-      first[i] = first_capture(y[i]);
-    for (i in 1:nind)
-      last[i] = last_capture(y[i]);
-  }
-  
-  parameters {
-    real alpha_phi;
-    vector[n_occ_minus_1] alpha_t_phi;
-    vector[nstock] alpha_stk_phi_z;
-    real<lower=0> sigma_alpha_stk_phi;
-    matrix[n_occ_minus_1, nyear] alpha_yr_phi_z;
-    vector<lower=0>[n_occ_minus_1] sigma_alpha_yr_phi;
-    cholesky_factor_corr[n_occ_minus_1] L_Rho_yr;
-    real beta_date_phi;
-    real alpha_p;
-    matrix[nyear, n_occasions] alpha_yr_p;
-    
-    real alpha_psi;
-    vector[n_occ_minus_1] alpha_t_psi;
-    real beta_date_psi;
-  }
-  
-  transformed parameters {
-    matrix[nyear, n_occ_minus_1] alpha_yr_phi = (diag_pre_multiply(sigma_alpha_yr_phi, L_Rho_yr) * alpha_yr_phi_z)';
+  // make time index for scaling increasing psi over time
+  vector[n_occ_minus_1] t_index;
+  for (t in 1:n_occ_minus_1)
+    t_index[t] = t - (n_occ_minus_1 + 1) / 2.0;
+}
+
+parameters {
+  real alpha_phi;
+  vector[n_occ_minus_1] alpha_t_phi_z;
+  real<lower=0> sigma_alpha_t_phi;
+  vector[nstock] alpha_stk_phi_z;
+  real<lower=0> sigma_alpha_stk_phi;
+  vector[nyear] alpha_yr_phi_z;
+  real<lower=0> sigma_alpha_yr_phi;
+
+  real beta_date_phi;
+  real alpha_p;
+  matrix[nyear, n_occasions] alpha_yr_p;
+
+  real alpha_psi;
+  vector[n_occ_minus_1] alpha_t_psi;
+  real<lower=0> sigma_alpha_t_psi; 
+  real beta_date_psi;
+  real beta_t_psi;  // slope on time step for exit probability
+}
+
+transformed parameters {
+  vector[nyear] alpha_yr_phi = alpha_yr_phi_z * sigma_alpha_yr_phi;
   vector[nstock] alpha_stk_phi = alpha_stk_phi_z * sigma_alpha_stk_phi;
+  vector[n_occ_minus_1] alpha_t_phi = alpha_t_phi_z * sigma_alpha_t_phi;
+  vector[n_occ_minus_1] alpha_t_psi = alpha_t_psi_z * sigma_alpha_t_psi;
 
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] phi;
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] psi;
@@ -83,8 +95,10 @@
       p[i, t] = inv_logit(alpha_p + alpha_yr_p[year[i], t]);
     }
     for (t in first[i]:n_occ_minus_1) {
-      phi[i, t] = inv_logit(alpha_phi + alpha_stk_phi[stock[i]] + alpha_yr_phi[year[i], t] + alpha_t_phi[t] + beta_date_phi * tag_date_z[i]);
-      psi[i, t] = inv_logit(alpha_psi + alpha_t_psi[t] + beta_date_psi *  tag_date_z[i]);
+      phi[i, t] = inv_logit(alpha_phi + alpha_stk_phi[stock[i]] + 
+        alpha_yr_phi[year[i]] + alpha_t_phi[t] + beta_date_phi * tag_date_z[i]);
+      psi[i, t] = inv_logit(alpha_psi + alpha_t_psi[t] + 
+        beta_t_psi * t_index[t] + beta_date_psi * tag_date_z[i]);
     }
   }
 }
@@ -93,17 +107,21 @@ model {
   to_vector(alpha_yr_p) ~ normal(0, 1);
   to_vector(alpha_yr_phi_z) ~ normal(0, 0.5);
   to_vector(alpha_stk_phi_z) ~ normal(0, 0.5);
+  to_vector(alpha_t_phi_z) ~ normal(0, 0.5);
+  to_vector(alpha_t_psi_z) ~ normal(0, 0.5);
   alpha_phi ~ normal(0.8, 1);
   alpha_p ~ normal(0.25, 1);
   alpha_t_phi ~ normal(0, 1);
-  beta_date_phi ~ normal(0, 0.5);
+  beta_date_phi ~ normal(0.25, 0.5);
   sigma_alpha_stk_phi ~ exponential(2);
   sigma_alpha_yr_phi ~ exponential(2);
-  L_Rho_yr ~ lkj_corr_cholesky(2);
+  sigma_alpha_t_phi ~ exponential(2);
+  sigma_alpha_t_psi ~ exponential(2);
 
   alpha_psi ~ normal(0, 1);
   alpha_t_psi ~ normal(0, 1);
-  beta_date_phi ~ normal(0.25, 0.5);
+  beta_date_psi ~ normal(0.25, 0.5);
+  beta_t_psi ~ normal(0.25, 0.25);
 
   for (i in 1:nind) {
     if (first[i] > 0) {

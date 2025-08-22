@@ -52,19 +52,19 @@ parameters {
   vector[n_occ_minus_1] alpha_t_phi;
   vector[nstock] alpha_stk_phi_z;
   real<lower=0> sigma_alpha_stk_phi;
-  matrix[n_occ_minus_1, nyear] alpha_yr_phi_z;
-  vector<lower=0>[n_occ_minus_1] sigma_alpha_yr_phi;
-  cholesky_factor_corr[n_occ_minus_1] L_Rho_yr;
+  vector[nyear] alpha_yr_phi_z;
+  real<lower=0> sigma_alpha_yr_phi;
   real beta_date_phi;
   real alpha_p;
   matrix[nyear, n_occasions] alpha_yr_p;
 
   real alpha_psi;
   vector[n_occ_minus_1] alpha_t_psi;
+  real beta_date_psi;
 }
 
 transformed parameters {
-  matrix[nyear, n_occ_minus_1] alpha_yr_phi = (diag_pre_multiply(sigma_alpha_yr_phi, L_Rho_yr) * alpha_yr_phi_z)';
+  vector[nyear] alpha_yr_phi = alpha_yr_phi_z * sigma_alpha_yr_phi;
   vector[nstock] alpha_stk_phi = alpha_stk_phi_z * sigma_alpha_stk_phi;
 
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] phi;
@@ -82,8 +82,10 @@ transformed parameters {
       p[i, t] = inv_logit(alpha_p + alpha_yr_p[year[i], t]);
     }
     for (t in first[i]:n_occ_minus_1) {
-      phi[i, t] = inv_logit(alpha_phi + alpha_stk_phi[stock[i]] + alpha_yr_phi[year[i], t] + alpha_t_phi[t] + beta_date_phi * tag_date_z[i]);
-      psi[i, t] = inv_logit(alpha_psi + alpha_t_psi[t]);
+      phi[i, t] = inv_logit(alpha_phi + alpha_stk_phi[stock[i]] + 
+        alpha_yr_phi[year[i]] + alpha_t_phi[t] + beta_date_phi * tag_date_z[i]);
+      psi[i, t] = inv_logit(alpha_psi + alpha_t_psi[t] + 
+        beta_date_psi * tag_date_z[i]);
     }
   }
 }
@@ -98,10 +100,10 @@ model {
   beta_date_phi ~ normal(0.25, 0.5);
   sigma_alpha_stk_phi ~ exponential(2);
   sigma_alpha_yr_phi ~ exponential(2);
-  L_Rho_yr ~ lkj_corr_cholesky(2);
 
   alpha_psi ~ normal(0, 1);
   alpha_t_psi ~ normal(0, 1);
+  beta_date_psi ~ normal(0.25, 0.5);
 
   for (i in 1:nind) {
     if (first[i] > 0) {

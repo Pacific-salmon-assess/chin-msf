@@ -6,11 +6,13 @@
 
 library(tidyverse)
 library(cmdstanr)
+library(rstan)
 library(shinystan)
 library(loo)
 library(posterior)
 library(tidybayes)
 
+rstan_options(auto_write = TRUE)
 options(mc.cores = parallel::detectCores() - 1)
 set.seed(123)
 
@@ -23,9 +25,13 @@ det_dat <- readRDS(
   ) 
 
 
-mod <- cmdstan_model(
+mod <- stan_model(
   here::here("stan", "msf-cjs-v2.stan")
 )
+priors_mod <- stan_model(
+  here::here("stan", "msf-cjs-v2-prior-pred.stan")
+)
+
 
 
 ## PRIOR PREDICTIVE CHECK ------------------------------------------------------
@@ -53,29 +59,23 @@ prior_data_list <- list(
   tag_date_z = rep(0, nind)
 )
 
-fit_prior <- mod$sample(
+fit_prior <- sampling(
+  priors_mod,
   data = prior_data_list,  # Minimal or synthetic data
   chains = 4,
-  parallel_chains = 4,
-  iter_sampling = 1000,
-  iter_warmup = 0,
-  fixed_param = TRUE,      # ✅ The key argument
-  seed = 123
+  iter = 1000,
+  seed = 123,
+  refresh = 200
 )
 
 
 # Extract posterior draws for core parameters
-phi_draws <- fit_prior$draws(
-  variables = c("alpha_phi", "alpha_t_phi"),
-  format = "draws_df"
-)
-psi_draws <- fit_prior$draws(
-  variables = c("alpha_psi", "alpha_t_psi"),
-  format = "draws_df"
-)
+draws <-  as_draws_df(fit_prior)
+phi_draws <- draws %>% 
+  select(alpha_phi, starts_with("alpha_t_phi"), starts_with(".")) 
+psi_draws <- draws %>% 
+  select(alpha_psi, starts_with("alpha_t_psi"), starts_with(".")) 
 
-# Number of time steps — adjust if needed
-n_t <- fit_prior$metadata()$stan_variables$alpha_t_phi
 
 # Create long-form tibble of survival and exit probabilities
 posterior_long <- phi_draws %>%
@@ -89,7 +89,7 @@ posterior_long <- phi_draws %>%
                    names_to = "t", names_pattern = "alpha_t_psi\\[(\\d+)\\]",
                    values_to = "alpha_t_psi"),
     by = c(".draw", "t")
-  ) %>% 
+  ) %>%
   mutate(
     t = as.integer(t),
     phi = plogis(alpha_phi + alpha_t_phi),
@@ -97,7 +97,51 @@ posterior_long <- phi_draws %>%
     surv_step = phi * (1 - psi)
   ) 
 
-## INSUFFICIENT NUMBER OF UNIQUE VALUES NOT SAMPLING FULL PRIOR
+
+
+n_draws <- 4000
+n_t <- 4  # Number of time steps
+
+set.seed(123)
+dat_tab <- 
+sim_prior <- tibble(
+  draw = rep(1:n_draws, each = n_t),
+  t = rep(1:n_t, times = n_draws),
+  date_z = rnorm(n_draws * n_t, 0, 1),
+  alpha_phi = rnorm(n_draws, 2, 1) %>% rep(each = n_t),
+  beta_date_phi = rnorm(n_draws * n_t, 0, 0.5),
+  alpha_phi_size = rnorm(n_draws * n_t, 0, 1),
+  alpha_t_phi = rnorm(n_draws * n_t, 0, 1),
+  alpha_psi = rnorm(n_draws, -2, 1) %>% rep(each = n_t),
+  alpha_t_psi = rnorm(n_draws * n_t, 0, 1),
+  beta_date_psi = rnorm(n_draws * n_t, 0.25, 0.5)
+) %>%
+  mutate(
+    phi = plogis(alpha_phi + alpha_t_phi + beta_date_phi * date_z),
+    psi = plogis(alpha_psi + alpha_t_psi + beta_date_psi * date_z +
+                   delta_psi * t_index)
+  ) %>% 
+  arrange(draw, t) %>% 
+  group_by(draw) %>%
+  mutate(cum_surv = cumprod(phi)) 
+
+# Plot
+ggplot(sim_prior) +
+  stat_halfeye(aes(x = phi), fill = "red", alpha = 0.3) +
+  labs(title = "Prior predictive distribution of stage-specific survival") +
+  facet_wrap(~t)
+
+ggplot(sim_prior) +
+  stat_halfeye(aes(x = psi), fill = "blue", alpha = 0.3) +
+  labs(title = "Prior predictive distribution of stage-specific exit prob") +
+  facet_wrap(~t)
+
+# Compute cumulative survival (assume no psi for now)
+ggplot(sim_prior, aes(x = cum_surv)) +
+  stat_halfeye() +
+  labs(title = "Prior predictive distribution of cumulative survival") +
+  facet_wrap(~t)
+
 
 
 

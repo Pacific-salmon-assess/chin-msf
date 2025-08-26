@@ -48,24 +48,39 @@ transformed data {
 }
 
 parameters {
+  // survival
   real alpha_phi;
-  vector[n_occ_minus_1] alpha_t_phi;
+  vector[n_occ_minus_1] alpha_t_phi_z;
+  real<lower=0> sigma_alpha_t_phi;
   vector[nstock] alpha_stk_phi_z;
   real<lower=0> sigma_alpha_stk_phi;
   vector[nyear] alpha_yr_phi_z;
   real<lower=0> sigma_alpha_yr_phi;
   real beta_date_phi;
-  real alpha_p;
-  matrix[nyear, n_occasions] alpha_yr_p;
 
+  // detection probability
+  real alpha_p;
+  vector[n_occ_minus_1] alpha_t_p_z;
+  real<lower=0> sigma_alpha_t_p;
+  vector[nyear] alpha_yr_p_z;
+  real<lower=0> sigma_alpha_yr_p;
+
+  // exit probability
   real alpha_psi;
-  vector[n_occ_minus_1] alpha_t_psi;
+  vector[n_occ_minus_1] alpha_t_psi_z;
+  real<lower=0> sigma_alpha_t_psi; 
   real beta_date_psi;
 }
 
 transformed parameters {
   vector[nyear] alpha_yr_phi = alpha_yr_phi_z * sigma_alpha_yr_phi;
   vector[nstock] alpha_stk_phi = alpha_stk_phi_z * sigma_alpha_stk_phi;
+  vector[n_occ_minus_1] alpha_t_phi = alpha_t_phi_z * sigma_alpha_t_phi;
+  
+  vector[nyear] alpha_yr_p = alpha_yr_p_z * sigma_alpha_yr_p;
+  vector[n_occ_minus_1] alpha_t_p = alpha_t_p_z * sigma_alpha_t_p;
+  
+  vector[n_occ_minus_1] alpha_t_psi = alpha_t_psi_z * sigma_alpha_t_psi;
 
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] phi;
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] psi;
@@ -79,7 +94,7 @@ transformed parameters {
     }
     p[i, 1] = 1;
     for (t in 2:n_occasions) {
-      p[i, t] = inv_logit(alpha_p + alpha_yr_p[year[i], t]);
+      p[i, t] = inv_logit(alpha_p + alpha_t_p[t] + alpha_yr_p[year[i]]);
     }
     for (t in first[i]:n_occ_minus_1) {
       phi[i, t] = inv_logit(alpha_phi + alpha_stk_phi[stock[i]] + 
@@ -91,15 +106,23 @@ transformed parameters {
 }
 
 model {
-  to_vector(alpha_yr_p) ~ normal(0, 1);
+
+  // UPDATE TO MATCH FIXES IN v3
+
   to_vector(alpha_yr_phi_z) ~ normal(0, 0.5);
   to_vector(alpha_stk_phi_z) ~ normal(0, 0.5);
+  to_vector(alpha_t_p_z) ~ normal(0, 0.5);
+  to_vector(alpha_yr_p_z) ~ normal(0, 0.5);
+  to_vector(alpha_t_phi_z) ~ normal(0, 0.5);
   alpha_phi ~ normal(0.8, 1);
   alpha_p ~ normal(0.25, 1);
-  alpha_t_phi ~ normal(0, 1);
   beta_date_phi ~ normal(0.25, 0.5);
-  sigma_alpha_stk_phi ~ exponential(2);
-  sigma_alpha_yr_phi ~ exponential(2);
+  sigma_alpha_stk_phi ~ exponential(1);
+  sigma_alpha_t_phi ~ exponential(1);
+  sigma_alpha_yr_phi ~ exponential(1);
+  sigma_alpha_t_p ~ exponential(1);
+  sigma_alpha_yr_p ~ exponential(1);
+  sigma_alpha_t_psi ~ exponential(1);
 
   alpha_psi ~ normal(0, 1);
   alpha_t_psi ~ normal(0, 1);

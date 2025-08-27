@@ -67,7 +67,7 @@ parameters {
 
   // detection probability
   real alpha_p;
-  vector[n_occ_minus_1] alpha_t_p_z;
+  vector[n_occasions] alpha_t_p_z;
   real<lower=0> sigma_alpha_t_p;
   vector[nyear] alpha_yr_p_z;
   real<lower=0> sigma_alpha_yr_p;
@@ -86,7 +86,7 @@ transformed parameters {
   vector[n_occ_minus_1] alpha_t_phi = alpha_t_phi_z * sigma_alpha_t_phi;
   
   vector[nyear] alpha_yr_p = alpha_yr_p_z * sigma_alpha_yr_p;
-  vector[n_occ_minus_1] alpha_t_p = alpha_t_p_z * sigma_alpha_t_p;
+  vector[n_occasions] alpha_t_p = alpha_t_p_z * sigma_alpha_t_p;
   
   vector[n_occ_minus_1] alpha_t_psi = alpha_t_psi_z * sigma_alpha_t_psi;
 

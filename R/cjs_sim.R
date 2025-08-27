@@ -1,0 +1,270 @@
+### CJS Model Simulation and Validation
+## Simulate data for MSF CJS model and test model performance
+## Created to evaluate stan/msf-cjs-v3.stan
+
+library(tidyverse)
+library(cmdstanr)
+
+set.seed(123)
+
+# Simulation parameters
+n_individuals <- 100
+n_occasions <- 5
+n_occ_minus_1 <- n_occasions - 1
+
+# True parameter values for simulation
+true_params <- list(
+  # Survival parameters
+  alpha_phi = 2.0,  # High survival (logit scale)
+  alpha_t_phi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
+  alpha_stk_phi = c(0.0, 0.3),  # Stock effects (2 stocks)
+  alpha_yr_phi = c(-0.1, 0.1),  # Year effects (2 years)
+  beta_date_phi = 0.2,  # Tag date effect
+  
+  # Detection parameters  
+  alpha_p = 0.5,  # Modest detection probability
+  alpha_t_p = rnorm(n_occasions, 0, 0.3),  # Time variation in detection (all occasions)
+  alpha_yr_p = c(-0.2, 0.2),  # Year effects on detection
+  
+  # Exit parameters
+  alpha_psi = -2.5,  # Low exit probability
+  alpha_t_psi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
+  beta_date_psi = 0.1,  # Tag date effect on exit
+  beta_t_psi = 0.3  # Increasing exit probability over time
+)
+
+# Create individual covariates
+n_stocks <- 2
+n_years <- 2
+
+individual_data <- tibble(
+  individual = 1:n_individuals,
+  stock = sample(1:n_stocks, n_individuals, replace = TRUE),
+  year = sample(1:n_years, n_individuals, replace = TRUE),
+  tag_date_z = rnorm(n_individuals, 0, 1)  # Standardized tag date
+)
+
+# Function to simulate detection histories
+simulate_cjs_data <- function(params, ind_data, n_occ) {
+  n_ind <- nrow(ind_data)
+  n_occ_minus_1 <- n_occ - 1
+  
+  # Create time index for psi time trend
+  t_index <- 1:n_occ_minus_1 - (n_occ_minus_1 + 1) / 2.0
+  
+  # Initialize detection history matrix
+  y <- matrix(-1, nrow = n_ind, ncol = n_occ)
+  
+  # All individuals detected at release (first occasion)
+  y[, 1] <- 1
+  
+  # Calculate parameters for each individual and time
+  phi <- array(NA, dim = c(n_ind, n_occ_minus_1))
+  psi <- array(NA, dim = c(n_ind, n_occ_minus_1)) 
+  p <- array(NA, dim = c(n_ind, n_occ))
+  
+  # Detection probability (p) - first occasion is 1 by definition
+  p[, 1] <- 1
+  for (i in 1:n_ind) {
+    for (t in 2:n_occ) {
+      p[i, t] <- plogis(params$alpha_p + 
+                        params$alpha_t_p[t] + 
+                        params$alpha_yr_p[ind_data$year[i]])
+    }
+    
+    # Survival and exit probabilities
+    for (t in 1:n_occ_minus_1) {
+      phi[i, t] <- plogis(params$alpha_phi + 
+                          params$alpha_stk_phi[ind_data$stock[i]] + 
+                          params$alpha_yr_phi[ind_data$year[i]] + 
+                          params$alpha_t_phi[t] + 
+                          params$beta_date_phi * ind_data$tag_date_z[i])
+      
+      psi[i, t] <- plogis(params$alpha_psi + 
+                          params$alpha_t_psi[t] + 
+                          params$beta_t_psi * t_index[t] + 
+                          params$beta_date_psi * ind_data$tag_date_z[i])
+    }
+  }
+  
+  # Simulate individual encounter histories
+  for (i in 1:n_ind) {
+    state <- 1  # Start alive in system
+    
+    for (t in 2:n_occ) {
+      if (state == 1) {  # If alive in system
+        # Survival decision
+        survive <- rbinom(1, 1, phi[i, t-1])
+        
+        if (survive == 1) {
+          # Exit decision (conditional on survival)
+          exit <- rbinom(1, 1, psi[i, t-1])
+          if (exit == 1) {
+            state <- 2  # Exited system
+            y[i, t] <- 2  # Terminal detection
+          } else {
+            # Detection decision
+            detected <- rbinom(1, 1, p[i, t])
+            y[i, t] <- detected
+          }
+        } else {
+          state <- 2  # Dead
+          y[i, t] <- 0  # Not detected (dead)
+        }
+      } else {
+        # Already dead/exited - mask remaining occasions
+        y[i, t] <- -1
+      }
+      
+      # Mask future occasions after terminal detection
+      if (state == 2 && t < n_occ) {
+        for (tt in (t+1):n_occ) {
+          y[i, tt] <- -1
+        }
+        break
+      }
+    }
+  }
+  
+  return(list(
+    y = y,
+    phi_true = phi,
+    psi_true = psi, 
+    p_true = p,
+    individual_data = ind_data
+  ))
+}
+
+# Simulate data
+sim_data <- simulate_cjs_data(true_params, individual_data, n_occasions)
+
+# Print summary of simulated data
+cat("Simulation Summary:\n")
+cat("Number of individuals:", n_individuals, "\n")
+cat("Number of occasions:", n_occasions, "\n")
+cat("Detection summary by occasion:\n")
+
+for (occ in 1:n_occasions) {
+  detections <- table(sim_data$y[, occ], useNA = "always")
+  cat("Occasion", occ, ":")
+  cat(" Detected=", detections["1"], 
+      " Not detected=", detections["0"],
+      " Terminal=", detections["2"],
+      " Masked=", detections["-1"], "\n")
+}
+
+# True parameter summary
+cat("\nTrue parameter ranges:\n")
+cat("Survival (phi): ", round(range(sim_data$phi_true, na.rm = TRUE), 3), "\n")
+cat("Exit prob (psi): ", round(range(sim_data$psi_true, na.rm = TRUE), 3), "\n") 
+cat("Detection prob (p): ", round(range(sim_data$p_true[, -1], na.rm = TRUE), 3), "\n")
+
+# Prepare data for Stan model
+stan_data <- list(
+  nind = n_individuals,
+  n_occasions = n_occasions,
+  y = sim_data$y,
+  nyear = n_years, 
+  year = individual_data$year,
+  nstock = n_stocks,
+  stock = individual_data$stock,
+  tag_date_z = individual_data$tag_date_z
+)
+
+# Function to fit model and evaluate performance
+fit_and_evaluate <- function(stan_data, true_params, sim_data) {
+  
+  # Compile model
+  model_file <- here::here("stan", "msf-cjs-v3.stan")
+  if (!file.exists(model_file)) {
+    stop("Model file not found: ", model_file)
+  }
+  
+  mod <- cmdstan_model(model_file)
+  
+  # Fit model
+  cat("Fitting Stan model...\n")
+  fit <- mod$sample(
+    data = stan_data,
+    chains = 4,
+    parallel_chains = 4,
+    iter_warmup = 1000,
+    iter_sampling = 1000,
+    refresh = 250,
+    seed = 123
+  )
+  
+  # Extract posterior samples
+  draws <- fit$draws(format = "draws_df")
+  
+  # Compare estimates to true values
+  comparison_results <- list()
+  
+  # Key parameters to compare
+  key_params <- c("alpha_phi", "alpha_p", "alpha_psi", "beta_date_phi", 
+                  "beta_date_psi", "beta_t_psi")
+  
+  cat("\nParameter Recovery Assessment:\n")
+  cat("Parameter       True    Estimate  95% CI Coverage\n")
+  cat("============================================\n")
+  
+  for (param in key_params) {
+    if (param %in% names(draws)) {
+      true_val <- true_params[[param]]
+      est_samples <- draws[[param]]
+      est_mean <- mean(est_samples)
+      ci_lower <- quantile(est_samples, 0.025)
+      ci_upper <- quantile(est_samples, 0.975)
+      coverage <- true_val >= ci_lower && true_val <= ci_upper
+      
+      cat(sprintf("%-12s %7.3f %7.3f  [%6.3f, %6.3f] %s\n", 
+                  param, true_val, est_mean, ci_lower, ci_upper,
+                  ifelse(coverage, "✓", "✗")))
+      
+      comparison_results[[param]] <- list(
+        true = true_val,
+        estimate = est_mean,
+        ci_lower = ci_lower,
+        ci_upper = ci_upper,
+        coverage = coverage
+      )
+    }
+  }
+  
+  # Model diagnostics
+  cat("\nModel Diagnostics:\n")
+  diag_summary <- fit$diagnostic_summary()
+  cat("Max Rhat:", round(max(diag_summary$rhat, na.rm = TRUE), 4), "\n")
+  cat("Min ESS bulk:", round(min(diag_summary$ess_bulk, na.rm = TRUE), 0), "\n")
+  cat("Min ESS tail:", round(min(diag_summary$ess_tail, na.rm = TRUE), 0), "\n")
+  cat("Divergences:", sum(diag_summary$num_divergent), "\n")
+  
+  return(list(
+    fit = fit,
+    comparison = comparison_results,
+    diagnostics = diag_summary
+  ))
+}
+
+# Run the simulation study
+cat("\n", paste(rep("=", 50), collapse=""), "\n")
+cat("RUNNING SIMULATION STUDY\n")
+cat(paste(rep("=", 50), collapse=""), "\n")
+
+tryCatch({
+  results <- fit_and_evaluate(stan_data, true_params, sim_data)
+  cat("\nSimulation study completed successfully!\n")
+}, error = function(e) {
+  cat("Error in simulation study:", e$message, "\n")
+  cat("This may indicate structural issues in the Stan model.\n")
+})
+
+# Save results for further analysis
+saveRDS(list(
+  simulated_data = sim_data,
+  stan_data = stan_data,
+  true_params = true_params,
+  individual_data = individual_data
+), file = here::here("data", "cjs_simulation_results.rds"))
+
+cat("\nSimulation data saved to data/cjs_simulation_results.rds\n")

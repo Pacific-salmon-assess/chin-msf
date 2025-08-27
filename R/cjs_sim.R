@@ -5,7 +5,9 @@
 library(tidyverse)
 library(cmdstanr)
 
+
 set.seed(123)
+
 
 # Simulation parameters
 n_individuals <- 100
@@ -45,6 +47,11 @@ individual_data <- tibble(
 )
 
 # Function to simulate detection histories
+params <- true_params
+ind_data <- individual_data
+n_occ <- n_occasions
+
+
 simulate_cjs_data <- function(params, ind_data, n_occ) {
   n_ind <- nrow(ind_data)
   n_occ_minus_1 <- n_occ - 1
@@ -53,7 +60,7 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
   t_index <- 1:n_occ_minus_1 - (n_occ_minus_1 + 1) / 2.0
   
   # Initialize detection history matrix
-  y <- matrix(-1, nrow = n_ind, ncol = n_occ)
+  y <- matrix(0, nrow = n_ind, ncol = n_occ)
   
   # All individuals detected at release (first occasion)
   y[, 1] <- 1
@@ -89,38 +96,38 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
   
   # Simulate individual encounter histories
   for (i in 1:n_ind) {
-    state <- 1  # Start alive in system
+    state <- 1  # 1=alive-in-system, 2=exited, 3=dead
     
     for (t in 2:n_occ) {
-      if (state == 1) {  # If alive in system
-        # Survival decision
-        survive <- rbinom(1, 1, phi[i, t-1])
-        
+      if (state == 1) {
+        # survival
+        survive <- rbinom(1, 1, phi[i, t - 1])
         if (survive == 1) {
-          # Exit decision (conditional on survival)
-          exit <- rbinom(1, 1, psi[i, t-1])
+          # exit conditional on survival
+          exit <- rbinom(1, 1, psi[i, t - 1])
           if (exit == 1) {
-            state <- 2  # Exited system
-            y[i, t] <- 2  # Terminal detection
+            state <- 2
+            y[i, t] <- 2
+            # mask ONY after exit
+            if (t < n_occ) y[i, (t + 1):n_occ] <- -1
+            break
           } else {
-            # Detection decision
-            detected <- rbinom(1, 1, p[i, t])
-            y[i, t] <- detected
+            # detection while alive in system
+            y[i, t] <- rbinom(1, 1, p[i, t])
           }
         } else {
-          state <- 2  # Dead
-          y[i, t] <- 0  # Not detected (dead)
+          # death: trailing entries remain 0 (nondetections), NOT -1
+          state <- 3
+          y[i, t] <- 0
+          break
         }
-      } else {
-        # Already dead/exited - mask remaining occasions
-        y[i, t] <- -1
-      }
-      
-      # Mask future occasions after terminal detection
-      if (state == 2 && t < n_occ) {
-        for (tt in (t+1):n_occ) {
-          y[i, tt] <- -1
-        }
+      } else if (state == 2) {
+        # already exited (shouldn't reach here due to break)
+        # do nothing
+        break
+      } else if (state == 3) {
+        # already dead (shouldn't reach here due to break)
+        # trailing 0s already in place
         break
       }
     }
@@ -258,6 +265,10 @@ tryCatch({
   cat("Error in simulation study:", e$message, "\n")
   cat("This may indicate structural issues in the Stan model.\n")
 })
+
+
+
+
 
 # Save results for further analysis
 saveRDS(list(

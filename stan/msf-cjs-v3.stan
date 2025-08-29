@@ -1,5 +1,5 @@
 // Based on models originally developed in chin-survival repo
-// Includes: stock RI, date covariate, year/stage specific survival and det prob
+// Includes: relative to base model allows psi to increase across time bins
 
 // Note HMM required to model exits stochastically; as is undetected exits will bias survival
 // and exit rate downward if these are undetected; likely not an issue given time scales of interest 

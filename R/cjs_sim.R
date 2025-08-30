@@ -10,23 +10,27 @@ set.seed(123)
 
 
 # Simulation parameters
-n_individuals <- 100
+n_individuals <- 150
 n_occasions <- 5
 n_occ_minus_1 <- n_occasions - 1
+
+# Create individual covariates
+n_stocks <- 3
+n_years <- 3
 
 # True parameter values for simulation
 true_params <- list(
   # Survival parameters
   alpha_phi = 2.0,  # High survival (logit scale)
   alpha_t_phi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
-  alpha_stk_phi = c(0.0, 0.3),  # Stock effects (2 stocks)
-  alpha_yr_phi = c(-0.1, 0.1),  # Year effects (2 years)
+  alpha_stk_phi = rnorm(n_stocks, 0, 0.5),  # Stock effects (2 stocks)
+  alpha_yr_phi = rnorm(n_years, 0, 0.5),  # Year effects (2 years)
   beta_date_phi = 0.2,  # Tag date effect
   
   # Detection parameters  
   alpha_p = 0.5,  # Modest detection probability
   alpha_t_p = rnorm(n_occasions, 0, 0.3),  # Time variation in detection (all occasions)
-  alpha_yr_p = c(-0.2, 0.2),  # Year effects on detection
+  alpha_yr_p = rnorm(n_years, 0, 0.5),  # Year effects on detection
   
   # Exit parameters
   alpha_psi = -2.5,  # Low exit probability
@@ -35,9 +39,6 @@ true_params <- list(
   beta_t_psi = 0.3  # Increasing exit probability over time
 )
 
-# Create individual covariates
-n_stocks <- 2
-n_years <- 2
 
 individual_data <- tibble(
   individual = 1:n_individuals,
@@ -71,19 +72,21 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
   p <- array(NA, dim = c(n_ind, n_occ))
   
   # Detection probability (p) - first occasion is 1 by definition
+  # Remove RIs for now
   p[, 1] <- 1
   for (i in 1:n_ind) {
     for (t in 2:n_occ) {
       p[i, t] <- plogis(params$alpha_p + 
-                        params$alpha_t_p[t] + 
-                        params$alpha_yr_p[ind_data$year[i]])
+                        params$alpha_t_p[t] #+ 
+                        # params$alpha_yr_p[ind_data$year[i]]
+                        )
     }
     
     # Survival and exit probabilities
     for (t in 1:n_occ_minus_1) {
       phi[i, t] <- plogis(params$alpha_phi + 
-                          params$alpha_stk_phi[ind_data$stock[i]] + 
-                          params$alpha_yr_phi[ind_data$year[i]] + 
+                          # params$alpha_stk_phi[ind_data$stock[i]] + 
+                          # params$alpha_yr_phi[ind_data$year[i]] + 
                           params$alpha_t_phi[t] + 
                           params$beta_date_phi * ind_data$tag_date_z[i])
       
@@ -171,10 +174,10 @@ stan_data <- list(
   nind = n_individuals,
   n_occasions = n_occasions,
   y = sim_data$y,
-  nyear = n_years, 
-  year = individual_data$year,
-  nstock = n_stocks,
-  stock = individual_data$stock,
+  # nyear = n_years, 
+  # year = individual_data$year,
+  # nstock = n_stocks,
+  # stock = individual_data$stock,
   tag_date_z = individual_data$tag_date_z
 )
 
@@ -182,7 +185,7 @@ stan_data <- list(
 fit_and_evaluate <- function(stan_data, true_params, sim_data) {
   
   # Compile model
-  model_file <- here::here("stan", "msf-cjs-v3.stan")
+  model_file <- here::here("stan", "msf-cjs-v1.stan")
   if (!file.exists(model_file)) {
     stop("Model file not found: ", model_file)
   }
@@ -241,9 +244,9 @@ fit_and_evaluate <- function(stan_data, true_params, sim_data) {
   # Model diagnostics
   cat("\nModel Diagnostics:\n")
   diag_summary <- fit$diagnostic_summary()
-  cat("Max Rhat:", round(max(diag_summary$rhat, na.rm = TRUE), 4), "\n")
-  cat("Min ESS bulk:", round(min(diag_summary$ess_bulk, na.rm = TRUE), 0), "\n")
-  cat("Min ESS tail:", round(min(diag_summary$ess_tail, na.rm = TRUE), 0), "\n")
+  # cat("Max Rhat:", round(max(diag_summary$rhat, na.rm = TRUE), 4), "\n")
+  # cat("Min ESS bulk:", round(min(diag_summary$ess_bulk, na.rm = TRUE), 0), "\n")
+  # cat("Min ESS tail:", round(min(diag_summary$ess_tail, na.rm = TRUE), 0), "\n")
   cat("Divergences:", sum(diag_summary$num_divergent), "\n")
   
   return(list(

@@ -6,7 +6,6 @@
 
 library(tidyverse)
 library(cmdstanr)
-library(rstan)
 library(shinystan)
 library(loo)
 library(posterior)
@@ -18,19 +17,11 @@ set.seed(123)
 
 ## Import occurence matrix (generated in chinTagging/prep_detection_histories.R 
 # and cleaned in data_clean.R)
-det_dat <- readRDS(
+dat <- readRDS(
   here::here(
     "data", "detections_matrix.rds"
     )
   ) 
-
-
-mod <- stan_model(
-  here::here("stan", "msf-cjs-v2.stan")
-)
-mod2 <- stan_model(
-  here::here("stan", "msf-cjs-v3.stan")
-)
 
 
 ## FORMAT INPUT DATA -----------------------------------------------------------
@@ -50,98 +41,68 @@ stock <- dat$stock_group %>%
 n_stock <- length(unique(stock))
 
 dat_list <- list(y = y, n_occasions = n_occasions, nind = nind, 
-                 tag_date_z = tag_date_z)
+                 tag_date_z = tag_date_z#,
+                 # ignore stock for now
+                 # stock, n_stock
+                 )
 
 
 ## FIT -------------------------------------------------------------------------
 
-# MCMC settings
-n_chains = 4
-n_iter = 2000
-n_warmup = n_iter / 2
-pars_in <- c(
-  "alpha_phi", "alpha_t_phi", "alpha_yr_phi_z", "sigma_alpha_yr_phi",
-  "beta_date_phi", "L_Rho_yr", "alpha_p", "alpha_yr_p",
-  # transformed pars or estimated quantities
-  "Rho_yr", "alpha_yr_phi", "phi_yr", "p_yr", "beta_yr", "y_hat", "log_lik"
+mod <- cmdstan_model(
+  here::here("stan", "msf-cjs-v1.stan")
 )
 
-cjs_hier_sims <- pmap(
-  list(x = dat_tbl_trim$dat_in, stock_group = dat_tbl_trim$stock_group,
-       bio_dat = dat_tbl_trim$bio_dat),
-  .f = function(x, stock_group, bio_dat) {
-    
-    if (stock_group == "Fraser") {
-      mod <- hier_mod_sims_stk
-      x$nstock <- bio_dat$agg %>% unique() %>% length()
-      x$stock <- bio_dat$agg %>%
-        as.factor() %>%
-        droplevels() %>%
-        as.numeric()
-      
-      pars <- c(pars_in,
-                # stock specific pars and quants
-                "alpha_stk_phi", "sigma_alpha_stk_phi", "phi_stk",
-                "alpha_stk_phi_z")
-      
-      inits <- lapply(1:n_chains, function (i) {
-        list(
-          alpha_phi = rnorm(1, 0, 0.5),
-          # note z transformed so inverted compared to beta_phi or beta_p
-          alpha_yr_phi_z = matrix(
-            rnorm(x$nyear * (x$n_occasions - 1), 0, 0.5),
-            nrow = (x$n_occasions - 1)
-          ),
-          alpha_stk_phi_z = rnorm(x$nstock, 0, 0.5),
-          alpha_t_phi = rnorm(x$n_occasions - 1, 0, 0.5),
-          sigma_alpha_yr_phi = rexp((x$n_occasions - 1), 2),
-          sigma_alpha_stk_phi = rexp(1, 2),
-          # replace with rlkjcorr(XXX, K = 2, eta = 2) from rethinking package
-          L_Rho_yr = matrix(
-            runif((x$n_occasions - 1)^2, -0.5, 0.5), nrow = (x$n_occasions - 1)
-          ),
-          alpha_p = rnorm(1, 0, 0.5),
-          alpha_yr_p = matrix(
-            rnorm(x$nyear * (x$n_occasions), 0, 0.5), nrow = x$nyear
-          ),
-          beta_date_phi = rnorm(1, 0, 0.5)
-        )
-      })
-      
-    } else{
-      mod <- hier_mod_sims
-      
-      pars <- pars_in
-      
-      # matrix of inits with same dims as estimated parameter matrices
-      inits <- lapply(1:n_chains, function (i) {
-        list(
-          alpha_phi = rnorm(1, 0, 0.5),
-          # note z transformed so inverted compared to beta_phi or beta_p
-          alpha_yr_phi_z = matrix(
-            rnorm(x$nyear * (x$n_occasions - 1), 0, 0.5),
-            nrow = (x$n_occasions - 1)
-          ),
-          alpha_t_phi = rnorm(x$n_occasions - 1, 0, 0.5),
-          sigma_alpha_yr_phi = rexp((x$n_occasions - 1), 2),
-          # replace with rlkjcorr(XXX, K = 2, eta = 2) from rethinking package
-          L_Rho_yr = matrix(
-            runif((x$n_occasions - 1)^2, -0.5, 0.5),
-            nrow = (x$n_occasions - 1)
-          ),
-          alpha_p = rnorm(1, 0, 0.5),
-          alpha_yr_p = matrix(rnorm(x$nyear * (x$n_occasions), 0, 0.5),
-                              nrow = x$nyear),
-          beta_date_phi = rnorm(1, 0, 0.5)
-        )
-      })
-    }
-    
-    sampling(
-      mod, data = x, pars = pars,
-      init = inits, chains = n_chains, iter = n_iter, warmup = n_warmup,
-      open_progress = FALSE,
-      control = list(adapt_delta = 0.94)
-    )
-  }
+fit <- mod$sample(
+  data = dat_list,
+  chains = 4,
+  parallel_chains = 4,
+  iter_warmup = 1000,
+  iter_sampling = 1000,
+  refresh = 250,
+  seed = 123
 )
+
+
+## POSTERIOR -------------------------------------------------------------------
+
+key_params <- c("alpha_phi",
+                "beta_date_phi",
+                "alpha_p",
+                "alpha_psi",
+                "beta_date_psi",
+                paste("alpha_t_phi[", seq(1, n_occasions - 1), "]", sep = ""),
+                paste("alpha_t_p[", seq(1, n_occasions), "]", sep = ""),
+                paste("alpha_t_psi[", seq(1, n_occasions - 1), "]", sep = "")
+                )
+
+draws <- fit$draws(format = "draws_df") %>% 
+  select(all_of(key_params)) %>%
+  mutate(
+    .draw = row_number()
+  ) 
+
+
+## TODO: VISUALIZE POSTERIOR
+
+posterior_long <- draws %>%
+  select(.draw, alpha_phi, starts_with("alpha_t_phi")) %>%
+  pivot_longer(cols = starts_with("alpha_t_phi"),
+               names_to = "t", names_pattern = "alpha_t_phi\\[(\\d+)\\]",
+               values_to = "alpha_t_phi") %>%
+  left_join(
+    draws %>%
+      select(.draw, alpha_psi, starts_with("alpha_t_psi")) %>%
+      pivot_longer(cols = starts_with("alpha_t_psi"),
+                   names_to = "t", names_pattern = "alpha_t_psi\\[(\\d+)\\]",
+                   values_to = "alpha_t_psi"),
+    by = c(".draw", "t")
+  ) %>%
+  
+  glimpse()
+  mutate(
+    t = as.integer(t),
+    phi = plogis(alpha_phi + alpha_t_phi),
+    psi = plogis(alpha_psi + alpha_t_psi),
+    surv_step = phi * (1 - psi)
+  ) 

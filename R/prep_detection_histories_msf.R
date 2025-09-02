@@ -140,8 +140,8 @@ det_mat <- det_dat_wide[ , -1]  # Remove ID
 # Mask values after first 2
 for (i in 1:nrow(det_mat)) {
   for (j in 2:ncol(det_mat)) {
-    if (det_mat[i, j - 1] == 2 | is.na(det_mat[i, j - 1])) {
-      det_mat[i, j] <- NaN
+    if (det_mat[i, j - 1] == 2 | det_mat[i, j - 1] == -1) {
+      det_mat[i, j] <- -1
     }
   }
 }

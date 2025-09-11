@@ -38,7 +38,7 @@ sim_prior <- tibble(
     alpha_psi = rnorm(n_draws, -1.5, 1) %>% rep(each = n_t),
     alpha_t_psi = rnorm(n_draws * n_t, 0, 1),
     beta_date_psi = rnorm(n_draws * n_t, 0.25, 0.5),
-    beta_t_psi = rnorm(n_draws * n_t, 0.25, 0.5),
+    # beta_t_psi = rnorm(n_draws * n_t, 0.25, 0.5),
     
     alpha_p = rnorm(n_draws, 0, 1) %>% rep(each = n_t),
     alpha_t_p = rnorm(n_draws * n_t, 0, 1)
@@ -46,8 +46,9 @@ sim_prior <- tibble(
   left_join(., ind_key, by = "t_f") %>% 
   mutate(
     phi = plogis(alpha_phi + alpha_t_phi + beta_date_phi * date_z),
-    psi = plogis(alpha_psi + alpha_t_psi + beta_date_psi * date_z +
-                   beta_t_psi * t_index),
+    psi = plogis(alpha_psi + alpha_t_psi + beta_date_psi * date_z #+
+                   # beta_t_psi * t_index
+                   ),
     p = plogis(alpha_p + alpha_t_p)
   ) %>% 
   arrange(draw, t) %>% 

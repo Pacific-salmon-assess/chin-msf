@@ -36,7 +36,7 @@ transformed data {
   int n_occ_minus_1 = n_occasions - 1;
   array[nind] int<lower=0,upper=n_occasions> first;
   array[nind] int<lower=0,upper=n_occasions> last;
-  vector[n_occ_minus_1] t_index;
+  // vector[n_occ_minus_1] t_index;
 
   for (i in 1:nind)
     first[i] = first_capture(y[i]);
@@ -53,7 +53,7 @@ parameters {
 
   // detection probability
   real alpha_p;
-  vector[n_occasions] alpha_t_p_z;
+  vector[n_occ_minus_1] alpha_t_p_z; // first dimension ignored because detection probability at release is 100%
   real<lower=0> sigma_alpha_t_p;
   
   // exit probability
@@ -64,9 +64,9 @@ parameters {
 }
 
 transformed parameters {
-  vector[n_occ_minus_1]   alpha_t_phi  = alpha_t_phi_z  * sigma_alpha_t_phi;
-  vector[n_occasions]     alpha_t_p    = alpha_t_p_z    * sigma_alpha_t_p;
-  vector[n_occ_minus_1]   alpha_t_psi  = alpha_t_psi_z  * sigma_alpha_t_psi;
+  vector[n_occ_minus_1] alpha_t_phi  = alpha_t_phi_z  * sigma_alpha_t_phi;
+  vector[n_occ_minus_1] alpha_t_p    = alpha_t_p_z    * sigma_alpha_t_p;
+  vector[n_occ_minus_1] alpha_t_psi  = alpha_t_psi_z  * sigma_alpha_t_psi;
 
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] phi;
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] psi;
@@ -99,7 +99,7 @@ transformed parameters {
 
     // Detection for subsequent occasions
     for (t in 2:n_occasions) {
-      p[i, t] = inv_logit(alpha_p + alpha_t_p[t]);
+      p[i, t] = inv_logit(alpha_p + alpha_t_p[t - 1]); //offset index since first p fixed
     }
 
     // Survival / exit from first[i] through n_occ_minus_1
@@ -132,40 +132,40 @@ model {
 
   // Likelihood
   for (i in 1:nind) {
-    // Skip individuals never detected
-    if (first[i] == 0) continue;
-
+    if (first[i] == 0) continue;  // skip never-detected
+  
     real lp_alive = 0;
-
-    // define bounds robustly
-    int t_start    = first[i] + 1;             // first post-release occasion
-    int t_exit     = n_occasions;              // will be updated if we see y==2
-    // find first observed exit (up to end of study)
+  
+    // first post-release occasion
+    int t_start = first[i] + 1;
+  
+    // find first terminal event (y==2), default = "no exit observed"
+    int t_exit = n_occasions + 1;  // set past the end if no exit is seen
     for (t in t_start:n_occasions) {
       if (y[i, t] == 2) { t_exit = t; break; }
     }
-
-    // survival transitions: t_start..min(t_exit-1, n_occ_minus_1)
-    int t_surv_end  = t_exit - 1;
-    if (t_start <= t_surv_end && t_start <= n_occ_minus_1) {
-      int t_surv_last = t_surv_end <= n_occ_minus_1 ? t_surv_end : n_occ_minus_1;
-      for (t in t_start:t_surv_last) {
-        // survival contribution corresponds to transition (t-1 -> t)
+  
+    // ---- survival transitions: from t_start..min(t_exit-1, n_occ_minus_1)
+    int t_surv_last = t_exit - 1;
+    if (t_start <= t_surv_last && t_start <= n_occ_minus_1) {
+      int t_surv_end = t_surv_last <= n_occ_minus_1 ? t_surv_last : n_occ_minus_1;
+      for (t in t_start:t_surv_end) {
+        // transition (t-1 -> t) while alive in system
         lp_alive += bernoulli_lpmf(1 | phi[i, t - 1]);
       }
     }
-
-    // observation contributions: all observed occasions up to exit
-    int t_obs_end = t_exit;
-    if (t_start <= t_obs_end) {
-      for (t in t_start:t_obs_end) {
+  
+    // ---- observation contributions: ONLY up to the occasion BEFORE first terminal event
+    int t_obs_last = t_exit - 1;       // if no exit, this becomes n_occasions
+    if (t_obs_last > n_occasions) t_obs_last = n_occasions;  // clamp if no exit
+    if (t_start <= t_obs_last) {
+      for (t in t_start:t_obs_last) {
         if (y[i, t] != -1) {
-          // alive-in-system observation model pre-exit
           real p_nd  = 1 - p[i, t];
           real p_sys = p[i, t];
           if      (y[i, t] == 1) lp_alive += log(p_sys);
           else if (y[i, t] == 0) lp_alive += log(p_nd);
-          else if (y[i, t] == 2) lp_alive += log(1e-9); // unexpected under current assumption
+          // y==2 cannot occur here by construction
         }
       }
     }
@@ -178,7 +178,9 @@ generated quantities {
   array[nind, n_occasions] int y_rep;
 
   for (i in 1:nind) {
-    int z = 1; // alive-in-system
+    int z = 1; // 1 = alive-in-system, 2 = exited/dead
+    int flagged_exit = 0;
+
     for (t in 1:n_occasions) {
       if (t > 1 && z == 1) {
         int survive = bernoulli_rng(phi[i, t - 1]);
@@ -192,9 +194,13 @@ generated quantities {
 
       if (y[i, t] == -1) {
         y_rep[i, t] = -1;
+      } else if (z == 1) {
+        y_rep[i, t] = bernoulli_rng(p[i, t]);
       } else {
-        if (z == 1) {
-          y_rep[i, t] = bernoulli_rng(p[i, t]);
+        // OPTIONAL: mark the *first* time we leave the system as a terminal detection ()
+        if (flagged_exit == 0) {
+          y_rep[i, t] = 2;          // take terminal detection as certain; or use  ernoulli_rng(p[i,t])
+          flagged_exit = 1;
         } else {
           y_rep[i, t] = 0;
         }

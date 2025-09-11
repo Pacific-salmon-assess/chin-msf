@@ -66,7 +66,12 @@ full_dets <- dets_in %>%
       TRUE ~ region
     )
   ) %>%
-  dplyr::select(-stock)
+  dplyr::select(-stock) %>% 
+  # remove detections of individual detected over multiple weeks on Beecher array
+  # (assumed tagging mortality)
+  filter(
+    !(vemco_code == "62101_2024" & receiver != "release")
+  )
 
 
 # check new assignments
@@ -158,6 +163,11 @@ det_dat_out <- cbind(
       select(vemco_code, yday, year, fl, clip, stock_group, hook_loc, injury, 
              scale_loss, fin_dam),
     by = "vemco_code"
+  ) %>% 
+  # add single detection of individual detected over multiple weeks on Beecher array
+  # (assumed tagging mortality)
+  mutate(
+    `det_0-1` = ifelse(vemco_code == "62101_2024", 1, `det_0-1`)
   )
 
 saveRDS(

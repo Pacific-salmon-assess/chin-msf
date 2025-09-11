@@ -11,7 +11,6 @@ library(loo)
 library(posterior)
 library(tidybayes)
 
-rstan_options(auto_write = TRUE)
 options(mc.cores = parallel::detectCores() - 1)
 set.seed(123)
 
@@ -50,7 +49,7 @@ dat_list <- list(y = y, n_occasions = n_occasions, nind = nind,
 ## FIT -------------------------------------------------------------------------
 
 mod <- cmdstan_model(
-  here::here("stan", "msf-cjs-v1.stan")
+  here::here("stan", "msf-cjs-v1b.stan")
 )
 
 fit <- mod$sample(
@@ -66,15 +65,17 @@ fit <- mod$sample(
 
 ## POSTERIOR -------------------------------------------------------------------
 
-key_params <- c("alpha_phi",
-                "beta_date_phi",
-                "alpha_p",
-                "alpha_psi",
-                "beta_date_psi",
-                paste("alpha_t_phi[", seq(1, n_occasions - 1), "]", sep = ""),
-                paste("alpha_t_p[", seq(1, n_occasions), "]", sep = ""),
-                paste("alpha_t_psi[", seq(1, n_occasions - 1), "]", sep = "")
-                )
+key_params <- c(
+  "alpha_phi",
+  # "beta_date_phi",
+  "alpha_p",
+  "alpha_psi",
+  "beta_t_psi",
+  # "beta_date_psi",
+  paste("alpha_t_phi[", seq(1, n_occasions - 1), "]", sep = ""),
+  paste("alpha_t_p[", seq(1, n_occasions - 1), "]", sep = ""),
+  paste("alpha_t_psi[", seq(1, n_occasions - 1), "]", sep = "")
+)
 
 draws <- fit$draws(format = "draws_df") %>% 
   select(all_of(key_params)) %>%
@@ -83,8 +84,7 @@ draws <- fit$draws(format = "draws_df") %>%
   ) 
 
 
-## TODO: VISUALIZE POSTERIOR
-
+## phi and psi
 posterior_long <- draws %>%
   select(.draw, alpha_phi, starts_with("alpha_t_phi")) %>%
   pivot_longer(cols = starts_with("alpha_t_phi"),
@@ -98,11 +98,132 @@ posterior_long <- draws %>%
                    values_to = "alpha_t_psi"),
     by = c(".draw", "t")
   ) %>%
-  
-  glimpse()
+  left_join(
+    draws %>%
+      select(.draw, alpha_p, starts_with("alpha_t_p[")) %>%
+      pivot_longer(cols = starts_with("alpha_t_p"),
+                   names_to = "t", names_pattern = "alpha_t_p\\[(\\d+)\\]",
+                   values_to = "alpha_t_p"),
+    by = c(".draw", "t")
+  ) %>%
   mutate(
     t = as.integer(t),
     phi = plogis(alpha_phi + alpha_t_phi),
     psi = plogis(alpha_psi + alpha_t_psi),
-    surv_step = phi * (1 - psi)
-  ) 
+    p = plogis(alpha_p + alpha_t_p),
+    phi_adj = ifelse(t == "6", phi * p, phi) # last time step incorporates p
+  ) %>% 
+  arrange(.draw, t) %>% 
+  group_by(.draw) %>%
+  mutate(cum_phi = cumprod(phi_adj)) 
+
+
+ggplot(posterior_long) +
+  stat_halfeye(aes(x = psi), fill = "blue", alpha = 0.3) +
+  labs(title = "Stage-specific Exit Prob") +
+  facet_wrap(~t)
+ggplot(posterior_long) +
+  stat_halfeye(aes(x = alpha_t_psi), fill = "blue", alpha = 0.3) +
+  labs(title = "Stage-specific Exit Prob") +
+  facet_wrap(~t)
+ggplot(posterior_long) +
+  stat_halfeye(aes(x = phi), fill = "red", alpha = 0.3) +
+  labs(title = "Stage-specific Survival Rate") +
+  facet_wrap(~t)
+
+ggplot(posterior_long) +
+  stat_halfeye(aes(x = alpha_t_phi), fill = "red", alpha = 0.3) +
+  labs(title = "Stage-specific Survival Rate") +
+  facet_wrap(~t)
+
+
+# post_date <- draws %>%
+#   select(.draw, beta_date_phi, beta_date_psi)  %>% 
+#   pivot_longer(cols = starts_with("beta"),
+#                names_to = "par",
+#                values_to = "value")
+# ggplot(post_date) +
+#   stat_halfeye(aes(x = value), alpha = 0.3) +
+#   labs(title = "Stage-specific Detection Probability") +
+#   facet_wrap(~par)
+
+post_t <- draws %>%
+  select(.draw, beta_t_psi)  %>% 
+  pivot_longer(cols = starts_with("beta"),
+               names_to = "par",
+               values_to = "value")
+ggplot(post_t) +
+  stat_halfeye(aes(x = value), alpha = 0.3) +
+  labs(title = "Effect of Stage on Exit Probability")
+
+# detection probability 
+ggplot(post_p) +
+  stat_halfeye(aes(x = p), fill = "green", alpha = 0.3) +
+  labs(title = "Stage-specific Detection Probability") +
+  facet_wrap(~t)
+
+
+
+post_long_med <- posterior_long %>%  
+  select(.draw, t, phi_adj, psi, p, cum_phi) %>%
+  pivot_longer(
+    cols = c(phi_adj, psi, cum_phi, p),
+    names_to = "par",
+    values_to = "est"
+  ) %>% 
+  group_by(
+    t, par
+  ) %>% 
+  filter(!is.na(est)) %>% 
+  summarize(
+    med = median(est),
+    lo = rethinking::HPDI(est, prob = 0.9)[1],
+    up = rethinking::HPDI(est, prob = 0.9)[2]
+  )  %>%
+  ungroup() %>% 
+  mutate(
+    segment_name = factor(
+      t,
+      labels = c("Day 0-1", "Day 1-5", "Day 5-10", "Day 10-15", "Day 15-30", 
+                 "Day >30")
+      )
+  )
+
+
+ggplot(post_long_med %>% filter(par == "p")) +
+  geom_pointrange(
+    aes(x = segment_name, y = med, ymin = lo, ymax = up),
+    shape = 21, fill = "white"
+  ) +
+  ggsidekick::theme_sleek() +
+  labs(x = "Segment Name", y = "Detection Probability") +
+  theme(axis.text.x = element_text(size = 11, angle = 45, hjust = 1))
+
+ggplot(post_long_med %>% filter(par == "psi")) +
+  geom_pointrange(
+    aes(x = segment_name, y = med, ymin = lo, ymax = up),
+    shape = 21, fill = "white"
+  ) +
+  ggsidekick::theme_sleek() +
+  labs(x = "Segment Name", y = "Exit Probability") +
+  theme(axis.text.x = element_text(size = 11, angle = 45, hjust = 1))
+
+ggplot(post_long_med %>% filter(par == "phi_adj", !t == "6")) +
+  geom_pointrange(
+    aes(x = segment_name, y = med, ymin = lo, ymax = up),
+    shape = 21, fill = "white"
+  ) +
+  ggsidekick::theme_sleek() +
+  labs(x = "Segment Name", y = "Survival Rate") +
+  theme(axis.text.x = element_text(size = 11, angle = 45, hjust = 1))
+
+ggplot(post_long_med %>% 
+         filter(par == "cum_phi",
+                !(par == "cum_phi" & t == "6"))) +
+  geom_pointrange(
+    aes(x = segment_name, y = med, ymin = lo, ymax = up, fill = par),
+    shape = 21
+  ) +
+  ggsidekick::theme_sleek() +
+  labs(x = "Segment Name", y = "Cumulative Survival") +
+  theme(axis.text.x = element_text(size = 11, angle = 45, hjust = 1))

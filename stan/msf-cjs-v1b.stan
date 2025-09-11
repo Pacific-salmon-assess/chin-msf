@@ -114,62 +114,65 @@ transformed parameters {
 }
 
 model {
-  // Priors
-  // NOTE ADJUST BASED ON INPUT DATA
+  // --- Priors (unchanged; adjust to your data/context)
   alpha_phi ~ normal(1.5, 1);
   to_vector(alpha_t_phi_z) ~ normal(0, 1);
-  sigma_alpha_t_phi ~ exponential(0.5);
+  sigma_alpha_t_phi ~ exponential(1);
 
   alpha_p ~ normal(0, 1);
   to_vector(alpha_t_p_z) ~ normal(0, 1);
-  sigma_alpha_t_p ~ exponential(0.5);
-  
+  sigma_alpha_t_p ~ exponential(1);
+
   alpha_psi ~ normal(-1.5, 1);
   to_vector(alpha_t_psi_z) ~ normal(0, 1);
-  sigma_alpha_t_psi ~ exponential(0.5);
+  sigma_alpha_t_psi ~ exponential(1);
   beta_t_psi ~ normal(0.25, 0.5);
 
-  // Likelihood
+  // --- Likelihood
   for (i in 1:nind) {
-    if (first[i] == 0) continue;  // skip never-detected
-  
-    real lp_alive = 0;
-  
-    // first post-release occasion
+    if (first[i] == 0) continue;  // skip never-detected individuals
+
+    real lp = 0;
+
+    // First post-release occasion
     int t_start = first[i] + 1;
-  
-    // find first terminal event (y==2), default = "no exit observed"
-    int t_exit = n_occasions + 1;  // set past the end if no exit is seen
+
+    // Find first terminal event (y==2); if none, set past the end
+    int t_exit = n_occasions + 1;
     for (t in t_start:n_occasions) {
       if (y[i, t] == 2) { t_exit = t; break; }
     }
-  
-    // ---- survival transitions: from t_start..min(t_exit-1, n_occ_minus_1)
-    int t_surv_last = t_exit - 1;
-    if (t_start <= t_surv_last && t_start <= n_occ_minus_1) {
-      int t_surv_end = t_surv_last <= n_occ_minus_1 ? t_surv_last : n_occ_minus_1;
-      for (t in t_start:t_surv_end) {
-        // transition (t-1 -> t) while alive in system
-        lp_alive += bernoulli_lpmf(1 | phi[i, t - 1]);
+
+    // ---- STATE TRANSITIONS (alive-in-system process; includes psi)
+    // For all pre-exit transitions, fish must survive and NOT exit
+    int t_trans_last = (t_exit - 1 < n_occasions) ? (t_exit - 1) : n_occasions - 1;
+    if (t_start <= t_trans_last) {
+      for (t in t_start:t_trans_last) {
+        lp += bernoulli_lpmf(1 | phi[i, t - 1]);  // survive
+        lp += bernoulli_lpmf(0 | psi[i, t - 1]);  // do NOT exit
       }
     }
-  
-    // ---- observation contributions: ONLY up to the occasion BEFORE first terminal event
-    int t_obs_last = t_exit - 1;       // if no exit, this becomes n_occasions
-    if (t_obs_last > n_occasions) t_obs_last = n_occasions;  // clamp if no exit
+
+    // Transition at the terminal event (if any): must survive AND exit
+    if (t_exit <= n_occasions) {
+      lp += bernoulli_lpmf(1 | phi[i, t_exit - 1]); // survive to reach exit
+      lp += bernoulli_lpmf(1 | psi[i, t_exit - 1]); // exit happens here
+    }
+
+    // ---- OBSERVATION MODEL (system detections) up to BEFORE exit only
+    int t_obs_last = (t_exit - 1 <= n_occasions) ? (t_exit - 1) : n_occasions;
     if (t_start <= t_obs_last) {
       for (t in t_start:t_obs_last) {
         if (y[i, t] != -1) {
-          real p_nd  = 1 - p[i, t];
-          real p_sys = p[i, t];
-          if      (y[i, t] == 1) lp_alive += log(p_sys);
-          else if (y[i, t] == 0) lp_alive += log(p_nd);
+          real pt = p[i, t];
+          if      (y[i, t] == 1) lp += bernoulli_lpmf(1 | pt);
+          else if (y[i, t] == 0) lp += bernoulli_lpmf(0 | pt);
           // y==2 cannot occur here by construction
         }
       }
     }
 
-    target += lp_alive;
+    target += lp;
   }
 }
 

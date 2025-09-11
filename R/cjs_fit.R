@@ -84,6 +84,14 @@ draws <- fit$draws(format = "draws_df") %>%
   ) 
 
 
+## make key for t_index variable
+t_key <- data.frame(
+  t_index = 1:(ncol(y) - 1) - ((ncol(y) - 1) + 1) / 2.0,
+  t = seq(1, ncol(y) - 1, by = 1) %>% as.character()
+) 
+
+
+
 ## phi and psi
 posterior_long <- draws %>%
   select(.draw, alpha_phi, starts_with("alpha_t_phi")) %>%
@@ -106,10 +114,16 @@ posterior_long <- draws %>%
                    values_to = "alpha_t_p"),
     by = c(".draw", "t")
   ) %>%
+  left_join(
+    draws %>%
+      select(.draw, beta_t_psi),
+    by = ".draw"
+  ) %>%
+  left_join(., t_key, by = "t") %>% 
   mutate(
     t = as.integer(t),
     phi = plogis(alpha_phi + alpha_t_phi),
-    psi = plogis(alpha_psi + alpha_t_psi),
+    psi = plogis(alpha_psi + alpha_t_psi + beta_t_psi * t_index),
     p = plogis(alpha_p + alpha_t_p),
     phi_adj = ifelse(t == "6", phi * p, phi) # last time step incorporates p
   ) %>% 

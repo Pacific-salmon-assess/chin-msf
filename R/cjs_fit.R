@@ -67,6 +67,8 @@ saveRDS(fit, here::here("data", "model_fits", "msf_cjs_v1.rds"))
 
 ## POSTERIOR -------------------------------------------------------------------
 
+fit <- readRDS(here::here("data", "model_fits", "msf_cjs_v1.rds"))
+
 key_params <- c(
   "alpha_phi",
   # "beta_date_phi",
@@ -181,9 +183,9 @@ ggplot(posterior_long) +
 
 
 post_long_med <- posterior_long %>%  
-  select(.draw, t, phi_adj, psi, p, cum_phi) %>%
+  select(.draw, t, phi, psi, p, cum_phi) %>%
   pivot_longer(
-    cols = c(phi_adj, psi, cum_phi, p),
+    cols = c(phi, psi, cum_phi, p),
     names_to = "par",
     values_to = "est"
   ) %>% 
@@ -205,13 +207,17 @@ post_long_med <- posterior_long %>%
       )
   )
 
+fill_pal <- c(rep("white", 5), "red")
+names(fill_pal) <- levels(post_long_med$segment_name)
 
 det_prob <- ggplot(post_long_med %>% filter(par == "p")) +
   geom_pointrange(
-    aes(x = segment_name, y = med, ymin = lo, ymax = up),
-    shape = 21, fill = "white"
-  ) +
+    aes(x = segment_name, y = med, ymin = lo, ymax = up, fill = segment_name),
+    shape = 21
+  )  +
   ggsidekick::theme_sleek() +
+  ylim(c(0, 1)) +
+  scale_fill_manual(values = fill_pal, guide = "none") +
   labs(y = "Detection Probability") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1),
         axis.title.x = element_blank())
@@ -219,24 +225,24 @@ det_prob <- ggplot(post_long_med %>% filter(par == "p")) +
 
 exit_prob <- ggplot(post_long_med %>% filter(par == "psi")) +
   geom_pointrange(
-    aes(x = segment_name, y = med, ymin = lo, ymax = up),
-    shape = 21, fill = "#d8b365"
+    aes(x = segment_name, y = med, ymin = lo, ymax = up, fill = segment_name),
+    shape = 21
   )  +
   ggsidekick::theme_sleek() +
+  ylim(c(0, 1)) +
+  scale_fill_manual(values = fill_pal, guide = "none") +
   labs(y = "Exit Probability") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1),
         axis.title.x = element_blank())
 
 
-fill_pal <- c(rep("white", 5), "red")
-names(fill_pal) <- levels(post_long_med$segment_name)
-
-phi <- ggplot(post_long_med %>% filter(par == "phi_adj")) +
+phi <- ggplot(post_long_med %>% filter(par == "phi")) +
   geom_pointrange(
     aes(x = segment_name, y = med, ymin = lo, ymax = up, fill = segment_name),
     shape = 21
   )  +
   ggsidekick::theme_sleek() +
+  ylim(c(0, 1)) +
   scale_fill_manual(values = fill_pal, guide = "none") +
   labs(y = "Survival Rate") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1),
@@ -250,6 +256,7 @@ cum_phi <- ggplot(post_long_med %>%
     aes(x = segment_name, y = med, ymin = lo, ymax = up),
     shape = 21, fill = "#5ab4ac"
   ) +
+  ylim(c(0, 1)) +
   ggsidekick::theme_sleek() +
   labs(y = "Cumulative Survival Rate") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1),

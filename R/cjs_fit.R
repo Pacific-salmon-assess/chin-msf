@@ -62,6 +62,8 @@ fit <- mod$sample(
   seed = 123
 )
 
+saveRDS(fit, here::here("data", "model_fits", "msf_cjs_v1.rds"))
+
 
 ## POSTERIOR -------------------------------------------------------------------
 
@@ -171,7 +173,7 @@ ggplot(post_t) +
   labs(title = "Effect of Stage on Exit Probability")
 
 # detection probability 
-ggplot(post_p) +
+ggplot(posterior_long) +
   stat_halfeye(aes(x = p), fill = "green", alpha = 0.3) +
   labs(title = "Stage-specific Detection Probability") +
   facet_wrap(~t)
@@ -204,40 +206,81 @@ post_long_med <- posterior_long %>%
   )
 
 
-ggplot(post_long_med %>% filter(par == "p")) +
+det_prob <- ggplot(post_long_med %>% filter(par == "p")) +
   geom_pointrange(
     aes(x = segment_name, y = med, ymin = lo, ymax = up),
     shape = 21, fill = "white"
   ) +
   ggsidekick::theme_sleek() +
-  labs(x = "Segment Name", y = "Detection Probability") +
-  theme(axis.text.x = element_text(size = 11, angle = 45, hjust = 1))
+  labs(y = "Detection Probability") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.title.x = element_blank())
 
-ggplot(post_long_med %>% filter(par == "psi")) +
+
+exit_prob <- ggplot(post_long_med %>% filter(par == "psi")) +
   geom_pointrange(
     aes(x = segment_name, y = med, ymin = lo, ymax = up),
-    shape = 21, fill = "white"
-  ) +
+    shape = 21, fill = "#d8b365"
+  )  +
   ggsidekick::theme_sleek() +
-  labs(x = "Segment Name", y = "Exit Probability") +
-  theme(axis.text.x = element_text(size = 11, angle = 45, hjust = 1))
+  labs(y = "Exit Probability") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.title.x = element_blank())
 
-ggplot(post_long_med %>% filter(par == "phi_adj", !t == "6")) +
+
+fill_pal <- c(rep("white", 5), "red")
+names(fill_pal) <- levels(post_long_med$segment_name)
+
+phi <- ggplot(post_long_med %>% filter(par == "phi_adj")) +
   geom_pointrange(
-    aes(x = segment_name, y = med, ymin = lo, ymax = up),
-    shape = 21, fill = "white"
-  ) +
+    aes(x = segment_name, y = med, ymin = lo, ymax = up, fill = segment_name),
+    shape = 21
+  )  +
   ggsidekick::theme_sleek() +
-  labs(x = "Segment Name", y = "Survival Rate") +
-  theme(axis.text.x = element_text(size = 11, angle = 45, hjust = 1))
+  scale_fill_manual(values = fill_pal, guide = "none") +
+  labs(y = "Survival Rate") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.title.x = element_blank())
 
-ggplot(post_long_med %>% 
+
+cum_phi <- ggplot(post_long_med %>% 
          filter(par == "cum_phi",
                 !(par == "cum_phi" & t == "6"))) +
   geom_pointrange(
-    aes(x = segment_name, y = med, ymin = lo, ymax = up, fill = par),
-    shape = 21
+    aes(x = segment_name, y = med, ymin = lo, ymax = up),
+    shape = 21, fill = "#5ab4ac"
   ) +
   ggsidekick::theme_sleek() +
-  labs(x = "Segment Name", y = "Cumulative Survival") +
-  theme(axis.text.x = element_text(size = 11, angle = 45, hjust = 1))
+  labs(y = "Cumulative Survival Rate") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.title.x = element_blank())
+
+
+# export
+png(
+  units = "in", res = 250, height = 4, width = 4,
+  here::here("figs", "det_prob.png")
+)
+det_prob
+dev.off()
+
+png(
+  units = "in", res = 250, height = 4, width = 4,
+  here::here("figs", "exit_prob.png")
+)
+exit_prob
+dev.off()
+
+png(
+  units = "in", res = 250, height = 4, width = 4,
+  here::here("figs", "phi.png")
+)
+phi
+dev.off()
+
+png(
+  units = "in", res = 250, height = 4, width = 4,
+  here::here("figs", "cum_phi.png")
+)
+cum_phi
+dev.off()

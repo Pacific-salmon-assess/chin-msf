@@ -21,6 +21,7 @@ R/defunct/
 tex/
 .claude/
 data/ubc_detections.xlsx
+data/model_fits/
 
 # History files
 .Rhistory

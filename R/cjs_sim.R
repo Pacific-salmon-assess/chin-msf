@@ -10,7 +10,7 @@ set.seed(123)
 
 
 # Simulation parameters
-n_individuals <- 150
+n_individuals <- 500
 n_occasions <- 5
 n_occ_minus_1 <- n_occasions - 1
 
@@ -33,10 +33,10 @@ true_params <- list(
   alpha_yr_p = rnorm(n_years, 0, 0.5),  # Year effects on detection
   
   # Exit parameters
-  alpha_psi = -2.5,  # Low exit probability
+  alpha_psi = -3,  # Low exit probability
   alpha_t_psi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
-  beta_date_psi = 0.1,  # Tag date effect on exit
-  beta_t_psi = 0.3  # Increasing exit probability over time
+  beta_date_psi = 0.5,  # Tag date effect on exit
+  beta_t_psi = 0.5  # Increasing exit probability over time
 )
 
 
@@ -77,16 +77,16 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
   for (i in 1:n_ind) {
     for (t in 2:n_occ) {
       p[i, t] <- plogis(params$alpha_p + 
-                        params$alpha_t_p[t] #+ 
-                        # params$alpha_yr_p[ind_data$year[i]]
+                        params$alpha_t_p[t] + 
+                        params$alpha_yr_p[ind_data$year[i]]
                         )
     }
     
     # Survival and exit probabilities
     for (t in 1:n_occ_minus_1) {
       phi[i, t] <- plogis(params$alpha_phi + 
-                          # params$alpha_stk_phi[ind_data$stock[i]] + 
-                          # params$alpha_yr_phi[ind_data$year[i]] + 
+                          params$alpha_stk_phi[ind_data$stock[i]] +
+                          params$alpha_yr_phi[ind_data$year[i]] +
                           params$alpha_t_phi[t] + 
                           params$beta_date_phi * ind_data$tag_date_z[i])
       
@@ -148,6 +148,7 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
 # Simulate data
 sim_data <- simulate_cjs_data(true_params, individual_data, n_occasions)
 
+
 # Print summary of simulated data
 cat("Simulation Summary:\n")
 cat("Number of individuals:", n_individuals, "\n")
@@ -169,15 +170,60 @@ cat("Survival (phi): ", round(range(sim_data$phi_true, na.rm = TRUE), 3), "\n")
 cat("Exit prob (psi): ", round(range(sim_data$psi_true, na.rm = TRUE), 3), "\n") 
 cat("Detection prob (p): ", round(range(sim_data$p_true[, -1], na.rm = TRUE), 3), "\n")
 
+
+## VISUALIZE SIMS --------------------------------------------------------------
+
+dd <- sim_data$individual_data
+dd$det <- apply(sim_data$y[, 2:5], 1, function(x) any(x > 0)) %>% 
+  as.numeric()
+dd$exit <- apply(sim_data$y[, 2:5], 1, function(x) any(x > 1)) %>% 
+  as.numeric()
+
+dd_ppn <- dd %>% 
+  group_by(stock, year) %>% 
+  summarize(
+    n = length(unique(individual)),
+    mean_det = sum(det) / n,
+    mean_exit = sum(exit) / n)
+
+ggplot(dd_ppn, aes(x = as.factor(stock), y = mean_det)) +
+  geom_boxplot() +
+  facet_wrap(~year)
+
+
+
+qq <- quantile(dd$tag_date_z, probs = seq(0, 1, 0.25), na.rm = TRUE)
+
+dd_date <- dd %>% 
+  mutate(
+    date_cat = cut(tag_date_z, breaks = qq, include.lowest = TRUE,
+                     labels = c("Q1", "Q2", "Q3", "Q4"))
+  ) %>% 
+  group_by(date_cat) %>% 
+  summarize(
+    n = length(unique(individual)),
+    mean_det = sum(det) / n,
+    mean_exit = sum(exit) / n)
+
+ggplot(dd_date, aes(x = date_cat, y = mean_det)) +
+  geom_boxplot() 
+ggplot(dd_date, aes(x = date_cat, y = mean_exit)) +
+  geom_boxplot() 
+
+
+
+
+## RECOVER SIMULATED PARAMETERS ------------------------------------------------
+
 # Prepare data for Stan model
 stan_data <- list(
   nind = n_individuals,
   n_occasions = n_occasions,
   y = sim_data$y,
-  # nyear = n_years, 
-  # year = individual_data$year,
-  # nstock = n_stocks,
-  # stock = individual_data$stock,
+  nyear = n_years,
+  year = individual_data$year,
+  nstock = n_stocks,
+  stock = individual_data$stock,
   tag_date_z = individual_data$tag_date_z
 )
 
@@ -185,7 +231,7 @@ stan_data <- list(
 fit_and_evaluate <- function(stan_data, true_params, sim_data) {
   
   # Compile model
-  model_file <- here::here("stan", "msf-cjs-v1.stan")
+  model_file <- here::here("stan", "msf-cjs-v3.stan")
   if (!file.exists(model_file)) {
     stop("Model file not found: ", model_file)
   }

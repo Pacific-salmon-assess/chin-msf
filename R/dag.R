@@ -136,3 +136,48 @@ year -> condition
 }
 '
 )
+
+
+## simplified model version
+msf_dag_simple <- dagitty(
+  '
+  dag {
+"fin damage" [exposure,pos="-0.032,1.122"]
+"fork length" [exposure,pos="-0.199,0.868"]
+"observed survival" [outcome,pos="0.280,1.432"]
+"scale loss" [exposure,pos="0.042,1.042"]
+"tagging date" [exposure,pos="-0.266,0.552"]
+"true survival" [latent,pos="0.279,1.077"]
+SST [exposure,pos="0.240,0.353"]
+condition [latent,pos="-0.090,0.570"]
+eye [exposure,pos="-0.134,1.489"]
+hook_injury [exposure,pos="-0.084,1.280"]
+lipid [exposure,pos="0.123,0.522"]
+region_year [adjusted,pos="0.416,0.234"]
+stock [adjusted,pos="-0.515,0.150"]
+"fin damage" -> "true survival"
+"fork length" -> "fin damage"
+"fork length" -> "scale loss"
+"fork length" -> "true survival"
+"fork length" -> eye
+"fork length" -> hook_injury
+"scale loss" -> "true survival"
+"tagging date" -> "true survival"
+"tagging date" -> SST
+"tagging date" -> condition
+"true survival" -> "observed survival"
+SST -> "true survival"
+condition -> "fork length"
+condition -> lipid
+eye -> "true survival"
+hook_injury -> "true survival"
+lipid -> "true survival"
+region_year -> "true survival"
+region_year -> SST
+stock -> "fork length"
+stock -> "tagging date"
+stock -> "true survival"
+stock -> lipid
+}
+  '
+)

@@ -17,18 +17,20 @@ n_occ_minus_1 <- n_occasions - 1
 # Create individual covariates
 n_stocks <- 3
 n_years <- 3
+n_injury_levels <- 4  # New ordinal predictor
 
 # True parameter values for simulation
 true_params <- list(
   # Survival parameters
   alpha_phi = 2.0,  # High survival (logit scale)
   alpha_t_phi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
-  alpha_stk_phi = rnorm(n_stocks, 0, 0.5),  # Stock effects (2 stocks)
-  alpha_yr_phi = rnorm(n_years, 0, 0.5),  # Year effects (2 years)
+  alpha_stk_phi = rnorm(n_stocks, 0, 0.5),  # Stock effects (3 stocks)
+  alpha_yr_phi = rnorm(n_years, 0, 0.5),  # Year effects (3 years)
   beta_date_phi = 0.2,  # Tag date effect
+  beta_injury_phi = -0.8,  # Strong negative effect of injury on survival
   
   # Detection parameters  
-  alpha_p = 0.5,  # Modest detection probability
+  alpha_p = 1.5,  # Modest detection probability
   alpha_t_p = rnorm(n_occasions, 0, 0.3),  # Time variation in detection (all occasions)
   alpha_yr_p = rnorm(n_years, 0, 0.5),  # Year effects on detection
   
@@ -36,7 +38,7 @@ true_params <- list(
   alpha_psi = -3,  # Low exit probability
   alpha_t_psi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
   beta_date_psi = 0.5,  # Tag date effect on exit
-  beta_t_psi = 0.5  # Increasing exit probability over time
+  beta_t_psi = 2.5  # Increasing exit probability over time
 )
 
 
@@ -44,8 +46,12 @@ individual_data <- tibble(
   individual = 1:n_individuals,
   stock = sample(1:n_stocks, n_individuals, replace = TRUE),
   year = sample(1:n_years, n_individuals, replace = TRUE),
-  tag_date_z = rnorm(n_individuals, 0, 1)  # Standardized tag date
+  tag_date_z = rnorm(n_individuals, 0, 1),  # Standardized tag date
+  # Ordinal injury: 1-2 more common (70%), 3-4 less common (30%)
+  injury = sample(1:n_injury_levels, n_individuals, replace = TRUE,
+                     prob = c(0.40, 0.30, 0.20, 0.10))
 )
+
 
 # Function to simulate detection histories
 params <- true_params
@@ -88,7 +94,8 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
                           params$alpha_stk_phi[ind_data$stock[i]] +
                           params$alpha_yr_phi[ind_data$year[i]] +
                           params$alpha_t_phi[t] + 
-                          params$beta_date_phi * ind_data$tag_date_z[i])
+                          params$beta_date_phi * ind_data$tag_date_z[i] +
+                          params$beta_injury_phi * ind_data$injury[i])
       
       psi[i, t] <- plogis(params$alpha_psi + 
                           params$alpha_t_psi[t] + 
@@ -187,9 +194,18 @@ dd_ppn <- dd %>%
     mean_exit = sum(exit) / n)
 
 ggplot(dd_ppn, aes(x = as.factor(stock), y = mean_det)) +
-  geom_boxplot() +
+  geom_point() +
   facet_wrap(~year)
 
+
+dd_inj <- dd %>% 
+  group_by(injury) %>% 
+  summarize(
+    n = length(unique(individual)),
+    mean_det = sum(det) / n)
+
+ggplot(dd_inj, aes(x = as.factor(injury), y = mean_det)) +
+  geom_point() 
 
 
 qq <- quantile(dd$tag_date_z, probs = seq(0, 1, 0.25), na.rm = TRUE)
@@ -206,9 +222,9 @@ dd_date <- dd %>%
     mean_exit = sum(exit) / n)
 
 ggplot(dd_date, aes(x = date_cat, y = mean_det)) +
-  geom_boxplot() 
+  geom_point() 
 ggplot(dd_date, aes(x = date_cat, y = mean_exit)) +
-  geom_boxplot() 
+  geom_point() 
 
 
 
@@ -224,14 +240,17 @@ stan_data <- list(
   year = individual_data$year,
   nstock = n_stocks,
   stock = individual_data$stock,
-  tag_date_z = individual_data$tag_date_z
+  tag_date_z = individual_data$tag_date_z,
+  n_injury = length(unique(individual_data$injury)),
+  injury = individual_data$injury,
+  alpha_injury = rep(3, length(unique(individual_data$injury)) - 1)
 )
 
 # Function to fit model and evaluate performance
 fit_and_evaluate <- function(stan_data, true_params, sim_data) {
   
   # Compile model
-  model_file <- here::here("stan", "msf-cjs-v3.stan")
+  model_file <- here::here("stan", "msf-cjs-v3.1.stan")
   if (!file.exists(model_file)) {
     stop("Model file not found: ", model_file)
   }
@@ -257,7 +276,8 @@ fit_and_evaluate <- function(stan_data, true_params, sim_data) {
   comparison_results <- list()
   
   # Key parameters to compare
-  key_params <- c("alpha_phi", "alpha_p", "alpha_psi", "beta_date_phi", 
+  key_params <- c("alpha_phi", "alpha_p", "alpha_psi", 
+                  "beta_date_phi", "beta_injury_phi",
                   "beta_date_psi", "beta_t_psi")
   
   cat("\nParameter Recovery Assessment:\n")

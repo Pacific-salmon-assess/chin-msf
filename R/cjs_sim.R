@@ -20,37 +20,92 @@ n_years <- 3
 n_injury_levels <- 4  # New ordinal predictor
 
 # True parameter values for simulation
+# true_params <- list(
+#   # Survival parameters
+#   alpha_phi = 1.5,  # High survival (logit scale)
+#   alpha_t_phi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
+#   alpha_stk_phi = rnorm(n_stocks, 0, 0.3),  # Stock effects (3 stocks)
+#   alpha_yr_phi = rnorm(n_years, 0, 0.3),  # Year effects (3 years)
+#   beta_date_phi = 0.2,  # Tag date effect
+#   beta_injury_phi = -0.8,  # Strong negative effect of injury on survival
+#   
+#   # Detection parameters  
+#   alpha_p = 1.2,  # Detection probability near 80%
+#   alpha_t_p = rnorm(n_occasions, 0, 0.3),  # Time variation in detection (all occasions)
+#   alpha_yr_p = rnorm(n_years, 0, 0.3),  # Year effects on detection
+#   
+#   # Exit parameters
+#   alpha_psi = -2,  # Low exit probability
+#   alpha_t_psi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
+#   beta_date_psi = 0.5,  # Tag date effect on exit
+#   beta_t_psi = 2  # Increasing exit probability over time
+# )
+# 
+
+# TRUE PARAMETER VALUES - Carefully tuned for identifiability
 true_params <- list(
-  # Survival parameters
-  alpha_phi = 2.0,  # High survival (logit scale)
-  alpha_t_phi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
-  alpha_stk_phi = rnorm(n_stocks, 0, 0.5),  # Stock effects (3 stocks)
-  alpha_yr_phi = rnorm(n_years, 0, 0.5),  # Year effects (3 years)
-  beta_date_phi = 0.2,  # Tag date effect
-  beta_injury_phi = -0.8,  # Strong negative effect of injury on survival
+  # Survival parameters - moderate survival with clear injury effect
+  alpha_phi = 1.0,              # ~73% per-interval survival
+  alpha_t_phi = c(-0.1, 0, 0.05, 0.1, 0.15),  # Slight increasing trend
+  alpha_stk_phi = c(-0.2, 0, 0.2),            # Modest stock variation
+  alpha_yr_phi = c(-0.15, 0, 0.15),           # Modest year variation
+  beta_date_phi = 0.25,                        # Tag date effect
+  beta_injury_phi = -0.8,                      # Strong negative injury effect
   
-  # Detection parameters  
-  alpha_p = 1.5,  # Modest detection probability
-  alpha_t_p = rnorm(n_occasions, 0, 0.3),  # Time variation in detection (all occasions)
-  alpha_yr_p = rnorm(n_years, 0, 0.5),  # Year effects on detection
+  # Detection parameters - good detection with stability
+  alpha_p = 0.8,                # ~69% average detection
+  alpha_t_p = c(-0.1, -0.05, 0, 0.05, 0.1),  # Modest time variation (occasions 2-6)
+  alpha_yr_p = c(-0.1, 0, 0.1),              # Modest year variation
   
-  # Exit parameters
-  alpha_psi = -3,  # Low exit probability
-  alpha_t_psi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
-  beta_date_psi = 0.5,  # Tag date effect on exit
-  beta_t_psi = 2.5  # Increasing exit probability over time
+  # Exit parameters - low early, moderate late
+  alpha_psi = -3.0,             # Low baseline exit (~4.7%)
+  alpha_t_psi = c(-0.15, -0.1, 0, 0.1, 0.2),  # Small random variation
+  beta_date_psi = 0.3,          # Tag date effect
+  beta_t_psi = 1.5              # Moderate increasing trend (not extreme)
 )
 
+# Verify these produce sensible probabilities
+cat("\n=== EXPECTED PROBABILITIES ===\n")
 
+cat("\nSurvival probabilities by injury level (average across other covariates):\n")
+for(inj in 1:n_injury_levels) {
+  # Calculate cumulative effect for this injury level
+  if(inj == 1) {
+    delta_effect <- 0
+  } else {
+    # Assume equal spacing for preview (will be estimated)
+    delta_effect <- (inj - 1) / (n_injury_levels - 1)
+  }
+  phi_mean <- plogis(true_params$alpha_phi + true_params$beta_injury_phi * delta_effect)
+  cat("  Injury", inj, ":", round(phi_mean, 3), "\n")
+}
+
+cat("\nDetection probabilities by occasion:\n")
+cat("  Occasion 1: 1.000 (fixed at release)\n")
+for(t in 2:n_occasions) {
+  p_mean <- plogis(true_params$alpha_p + true_params$alpha_t_p[t - 1])
+  cat("  Occasion", t, ":", round(p_mean, 3), "\n")
+}
+
+cat("\nExit probabilities by interval:\n")
+for(t in 1:n_occ_minus_1) {
+  t_idx <- t - (n_occ_minus_1 + 1) / 2.0
+  psi_mean <- plogis(true_params$alpha_psi + true_params$alpha_t_psi[t] + 
+                       true_params$beta_t_psi * t_idx)
+  cat("  Interval", t, ":", round(psi_mean, 3), "\n")
+}
+
+# Individual data with weighted injury distribution
 individual_data <- tibble(
   individual = 1:n_individuals,
   stock = sample(1:n_stocks, n_individuals, replace = TRUE),
   year = sample(1:n_years, n_individuals, replace = TRUE),
-  tag_date_z = rnorm(n_individuals, 0, 1),  # Standardized tag date
-  # Ordinal injury: 1-2 more common (70%), 3-4 less common (30%)
+  tag_date_z = rnorm(n_individuals, 0, 1),
+  # Injury: levels 1-2 more common (70%), 3-4 less common (30%)
   injury = sample(1:n_injury_levels, n_individuals, replace = TRUE,
-                     prob = c(0.40, 0.30, 0.20, 0.10))
+                  prob = c(0.40, 0.30, 0.20, 0.10))
 )
+
 
 
 # Function to simulate detection histories

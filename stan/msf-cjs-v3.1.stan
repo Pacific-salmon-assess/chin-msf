@@ -1,5 +1,5 @@
 // Based on models originally developed in chin-survival repo
-// Includes: relative to base model allows psi to increase across time bins
+// v3.2: Fixed alpha_t_p indexing (occasions 2+ only) and tuned priors
 
 // Note HMM required to model exits stochastically; as is undetected exits will bias survival
 // and exit rate downward if these are undetected; likely not an issue given time scales of interest 
@@ -36,9 +36,9 @@ data {
   int<lower=1> nstock;
   array[nind] int<lower=1,upper=nstock> stock;
   vector[nind] tag_date_z;
-  int<lower=2> n_injury;                          // Number of injury levels
-  array[nind] int<lower=1,upper=n_injury> injury;      
-  vector[n_injury - 1] alpha_injury;              // Initial values for dirichlet on injury
+  int<lower=2> n_injury;
+  array[nind] int<lower=1,upper=n_injury> injury;
+  vector[n_injury - 1] alpha_injury;
 }
 
 transformed data {
@@ -52,7 +52,6 @@ transformed data {
   for (i in 1:nind)
     last[i] = last_capture(y[i]);
 
-  // centered time index for psi trend
   for (t in 1:n_occ_minus_1)
     t_index[t] = t - (n_occ_minus_1 + 1) / 2.0;
 }
@@ -68,11 +67,11 @@ parameters {
   real<lower=0> sigma_alpha_yr_phi;
   real beta_date_phi;
   real beta_injury_phi;
-  simplex[n_injury - 1] delta; // for calculating categorical injury effects
+  simplex[n_injury - 1] delta;
 
   // detection probability
   real alpha_p;
-  vector[n_occasions] alpha_t_p_z;
+  vector[n_occasions - 1] alpha_t_p_z;
   real<lower=0> sigma_alpha_t_p;
   vector[nyear] alpha_yr_p_z;
   real<lower=0> sigma_alpha_yr_p;
@@ -82,30 +81,26 @@ parameters {
   vector[n_occ_minus_1] alpha_t_psi_z;
   real<lower=0> sigma_alpha_t_psi; 
   real beta_date_psi;
-  real beta_t_psi;  // slope on time step for exit probability
+  real beta_t_psi;
 }
 
 transformed parameters {
-  vector[nyear]           alpha_yr_phi = alpha_yr_phi_z * sigma_alpha_yr_phi;
-  vector[nstock]          alpha_stk_phi = alpha_stk_phi_z * sigma_alpha_stk_phi;
-  vector[n_occ_minus_1]   alpha_t_phi  = alpha_t_phi_z  * sigma_alpha_t_phi;
+  vector[nyear]         alpha_yr_phi = alpha_yr_phi_z * sigma_alpha_yr_phi;
+  vector[nstock]        alpha_stk_phi = alpha_stk_phi_z * sigma_alpha_stk_phi;
+  vector[n_occ_minus_1] alpha_t_phi  = alpha_t_phi_z  * sigma_alpha_t_phi;
   
+  vector[n_injury]      delta_inj = append_row(0, delta);
 
-  vector[n_injury] delta_inj;
-  delta_inj = append_row(0, delta);
+  vector[nyear]         alpha_yr_p   = alpha_yr_p_z   * sigma_alpha_yr_p;
+  vector[n_occasions - 1] alpha_t_p  = alpha_t_p_z    * sigma_alpha_t_p;
 
-  vector[nyear]           alpha_yr_p   = alpha_yr_p_z   * sigma_alpha_yr_p;
-  vector[n_occasions]     alpha_t_p    = alpha_t_p_z    * sigma_alpha_t_p;
-
-  vector[n_occ_minus_1]   alpha_t_psi  = alpha_t_psi_z  * sigma_alpha_t_psi;
+  vector[n_occ_minus_1] alpha_t_psi  = alpha_t_psi_z  * sigma_alpha_t_psi;
 
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] phi;
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] psi;
   matrix<lower=0,upper=1>[nind, n_occasions]   p;
 
   for (i in 1:nind) {
-
-    // If never detected at all, set row to zeros and skip risky ranges
     if (first[i] == 0) {
       for (t in 1:n_occ_minus_1) {
         phi[i, t] = 0;
@@ -116,7 +111,6 @@ transformed parameters {
       continue;
     }
 
-    // Pre-first-occasion elements
     for (t in 1:(first[i] - 1)) {
       if (t <= n_occ_minus_1) {
         phi[i, t] = 0;
@@ -125,15 +119,12 @@ transformed parameters {
       p[i, t] = 0;
     }
 
-    // Detection at release fixed to 1 for conditioning
     p[i, 1] = 1;
 
-    // Detection for subsequent occasions
     for (t in 2:n_occasions) {
-      p[i, t] = inv_logit(alpha_p + alpha_t_p[t] + alpha_yr_p[year[i]]);
+      p[i, t] = inv_logit(alpha_p + alpha_t_p[t - 1] + alpha_yr_p[year[i]]);
     }
 
-    // Survival / exit from first[i] through n_occ_minus_1
     for (t in first[i]:n_occ_minus_1) {
       phi[i, t] = inv_logit(alpha_phi + alpha_stk_phi[stock[i]] +
                             alpha_yr_phi[year[i]] + alpha_t_phi[t] +
@@ -149,71 +140,118 @@ transformed parameters {
 
 model {
   // Priors
-  // NOTE ADJUST BASED ON INPUT DATA
-  alpha_phi ~ normal(1.5, 1);
+  alpha_phi ~ normal(1.0, 1.0);
   to_vector(alpha_yr_phi_z) ~ normal(0, 1);
   to_vector(alpha_stk_phi_z) ~ normal(0, 1);
   to_vector(alpha_t_phi_z) ~ normal(0, 1);
-  sigma_alpha_stk_phi ~ exponential(1);
-  sigma_alpha_t_phi ~ exponential(1);
-  sigma_alpha_yr_phi ~ exponential(1);
-  beta_date_phi ~ normal(0.25, 0.5);
-  beta_injury_phi ~ normal(-0.25, 0.5);
+  sigma_alpha_stk_phi ~ exponential(2);
+  sigma_alpha_t_phi ~ exponential(2);
+  sigma_alpha_yr_phi ~ exponential(2);
+  beta_date_phi ~ normal(0, 0.5);
+  beta_injury_phi ~ normal(-0.5, 0.5);
   delta ~ dirichlet(alpha_injury);
 
-  alpha_p ~ normal(0, 1);
+  alpha_p ~ normal(0.5, 1.0);
   to_vector(alpha_t_p_z) ~ normal(0, 1);
   to_vector(alpha_yr_p_z) ~ normal(0, 1);
-  sigma_alpha_t_p ~ exponential(1);
-  sigma_alpha_yr_p ~ exponential(1);
+  sigma_alpha_t_p ~ exponential(2);
+  sigma_alpha_yr_p ~ exponential(2);
 
-  alpha_psi ~ normal(-1.5, 1);
-  beta_date_psi ~ normal(0.25, 0.5);
-  beta_t_psi ~ normal(0.25, 0.5);
+  alpha_psi ~ normal(-2.5, 1.0);
+  beta_date_psi ~ normal(0, 0.5);
+  beta_t_psi ~ normal(1.0, 0.75);
   to_vector(alpha_t_psi_z) ~ normal(0, 1);
-  sigma_alpha_t_psi ~ exponential(1);
+  sigma_alpha_t_psi ~ exponential(2);
 
-  // Likelihood
+  // Likelihood with proper marginalization
   for (i in 1:nind) {
-    // Skip individuals never detected
     if (first[i] == 0) continue;
 
-    real lp_alive = 0;
-
-    // define bounds robustly
-    int t_start    = first[i] + 1;             // first post-release occasion
-    int t_exit     = n_occasions;              // will be updated if we see y==2
-    // find first observed exit (up to end of study)
-    for (t in t_start:n_occasions) {
-      if (y[i, t] == 2) { t_exit = t; break; }
-    }
-
-    // survival transitions: t_start..min(t_exit-1, n_occ_minus_1)
-    int t_surv_end  = t_exit - 1;
-    if (t_start <= t_surv_end && t_start <= n_occ_minus_1) {
-      int t_surv_last = t_surv_end <= n_occ_minus_1 ? t_surv_end : n_occ_minus_1;
-      for (t in t_start:t_surv_last) {
-        // survival contribution corresponds to transition (t-1 -> t)
-        lp_alive += bernoulli_lpmf(1 | phi[i, t - 1]);
+    int f = first[i];
+    int l = last[i];
+    
+    // Check if individual exited
+    int exited = 0;
+    int exit_time = n_occasions + 1;
+    for (t in (f + 1):n_occasions) {
+      if (y[i, t] == 2) {
+        exited = 1;
+        exit_time = t;
+        break;
       }
     }
-
-    // observation contributions: all observed occasions up to exit
-    int t_obs_end = t_exit;
-    if (t_start <= t_obs_end) {
-      for (t in t_start:t_obs_end) {
-        if (y[i, t] != -1) {
-          // alive-in-system observation model pre-exit
-          real p_nd  = 1 - p[i, t];
-          real p_sys = p[i, t];
-          if      (y[i, t] == 1) lp_alive += log(p_sys);
-          else if (y[i, t] == 0) lp_alive += log(p_nd);
-          else if (y[i, t] == 2) lp_alive += log(1e-9); // unexpected under current assumption
+    
+    real lp = 0;
+    
+    if (exited == 1) {
+      // CASE 1: Exit was observed
+      // Individual survived up to exit_time, then exited
+      
+      for (t in (f + 1):exit_time) {
+        if (t - 1 <= n_occ_minus_1) {
+          lp += log(phi[i, t - 1]);  // Survived to t
         }
       }
+      
+      // Exited at exit_time
+      if (exit_time - 1 <= n_occ_minus_1) {
+        lp += log(psi[i, exit_time - 1]);
+      }
+      
+      // Observations before exit
+      for (t in (f + 1):(exit_time - 1)) {
+        if (y[i, t] != -1) {
+          // Must not have exited yet
+          if (t - 1 <= n_occ_minus_1) {
+            lp += log(1 - psi[i, t - 1]);
+          }
+          // Detection outcome
+          if (y[i, t] == 1) {
+            lp += log(p[i, t]);
+          } else {
+            lp += log(1 - p[i, t]);
+          }
+        }
+      }
+      
+    } else {
+      // CASE 2: No exit observed - need to marginalize
+      // Build chi: P(never seen again | alive and in system at t)
+      
+      vector[n_occasions + 1] chi;
+      chi[n_occasions + 1] = 1.0;  // Certain to not be seen after study
+      
+      for (t_rev in 1:n_occasions) {
+        int t = n_occasions - t_rev + 1;
+        real phi_t = (t <= n_occ_minus_1) ? phi[i, t] : 1.0;
+        real psi_t = (t <= n_occ_minus_1) ? psi[i, t] : 0.0;
+        real p_t = p[i, t];
+        
+        // Not seen again = (die) OR (survive AND exit) OR (survive AND stay AND not detected AND not seen after)
+        chi[t] = (1 - phi_t) + phi_t * psi_t + phi_t * (1 - psi_t) * (1 - p_t) * chi[t + 1];
+      }
+      
+      // Observations from first+1 to last
+      for (t in (f + 1):l) {
+        if (y[i, t] != -1 && t - 1 <= n_occ_minus_1) {
+          lp += log(phi[i, t - 1]);      // Survived
+          lp += log(1 - psi[i, t - 1]);  // Did not exit
+          
+          if (y[i, t] == 1) {
+            lp += log(p[i, t]);
+          } else {
+            lp += log(1 - p[i, t]);
+          }
+        }
+      }
+      
+      // Not seen after last detection
+      if (l < n_occasions && l + 1 <= n_occasions + 1) {
+        lp += log(chi[l + 1]);
+      }
     }
-
-    target += lp_alive;
+    
+    target += lp;
   }
 }
 
@@ -221,15 +259,15 @@ generated quantities {
   array[nind, n_occasions] int y_rep;
 
   for (i in 1:nind) {
-    int z = 1; // alive-in-system
+    int z = 1;
     for (t in 1:n_occasions) {
-      if (t > 1 && z == 1) {
+      if (t > 1 && z == 1 && t - 1 <= n_occ_minus_1) {
         int survive = bernoulli_rng(phi[i, t - 1]);
         if (survive == 1) {
           int exit = bernoulli_rng(psi[i, t - 1]);
           if (exit == 1) z = 2;
         } else {
-          z = 2;
+          z = 3;
         }
       }
 
@@ -238,6 +276,8 @@ generated quantities {
       } else {
         if (z == 1) {
           y_rep[i, t] = bernoulli_rng(p[i, t]);
+        } else if (z == 2) {
+          y_rep[i, t] = 2;
         } else {
           y_rep[i, t] = 0;
         }

@@ -20,37 +20,15 @@ n_years <- 3
 n_injury_levels <- 4  # New ordinal predictor
 
 # True parameter values for simulation
-# true_params <- list(
-#   # Survival parameters
-#   alpha_phi = 1.5,  # High survival (logit scale)
-#   alpha_t_phi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
-#   alpha_stk_phi = rnorm(n_stocks, 0, 0.3),  # Stock effects (3 stocks)
-#   alpha_yr_phi = rnorm(n_years, 0, 0.3),  # Year effects (3 years)
-#   beta_date_phi = 0.2,  # Tag date effect
-#   beta_injury_phi = -0.8,  # Strong negative effect of injury on survival
-#   
-#   # Detection parameters  
-#   alpha_p = 1.2,  # Detection probability near 80%
-#   alpha_t_p = rnorm(n_occasions, 0, 0.3),  # Time variation in detection (all occasions)
-#   alpha_yr_p = rnorm(n_years, 0, 0.3),  # Year effects on detection
-#   
-#   # Exit parameters
-#   alpha_psi = -2,  # Low exit probability
-#   alpha_t_psi = rnorm(n_occ_minus_1, 0, 0.2),  # Time variation
-#   beta_date_psi = 0.5,  # Tag date effect on exit
-#   beta_t_psi = 2  # Increasing exit probability over time
-# )
-# 
 
-# TRUE PARAMETER VALUES - Carefully tuned for identifiability
 true_params <- list(
   # Survival parameters - moderate survival with clear injury effect
-  alpha_phi = 1.0,              # ~73% per-interval survival
+  alpha_phi = 1.5,              # ~80% per-interval survival
   alpha_t_phi = c(-0.1, 0, 0.05, 0.1, 0.15),  # Slight increasing trend
   alpha_stk_phi = c(-0.2, 0, 0.2),            # Modest stock variation
   alpha_yr_phi = c(-0.15, 0, 0.15),           # Modest year variation
   beta_date_phi = 0.25,                        # Tag date effect
-  beta_injury_phi = -0.8,                      # Strong negative injury effect
+  beta_injury_phi = -0.6,                      # Strong negative injury effect
   
   # Detection parameters - good detection with stability
   alpha_p = 0.8,                # ~69% average detection
@@ -165,34 +143,37 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
     
     for (t in 2:n_occ) {
       if (state == 1) {
-        # survival
+        # Survival
         survive <- rbinom(1, 1, phi[i, t - 1])
         if (survive == 1) {
-          # exit conditional on survival
+          # Exit conditional on survival
           exit <- rbinom(1, 1, psi[i, t - 1])
           if (exit == 1) {
             state <- 2
-            y[i, t] <- 2
-            # mask ONY after exit
-            if (t < n_occ) y[i, (t + 1):n_occ] <- -1
-            break
+            # Exit detection: only observed if "detected" at this occasion
+            exit_detected <- rbinom(1, 1, p[i, t])
+            if (exit_detected == 1) {
+              y[i, t] <- 2  # Observed exit
+              # ONLY mask if exit was observed
+              if (t < n_occ) y[i, (t + 1):n_occ] <- -1
+            } else {
+              y[i, t] <- 0  # Unobserved exit - just looks like non-detection
+              # Do NOT mask - we don't know fish left!
+              # Subsequent occasions remain 0 (will naturally stay 0 due to break)
+            }
+            break  # Either way, fish is gone from system
           } else {
-            # detection while alive in system
+            # Detection while alive in system
             y[i, t] <- rbinom(1, 1, p[i, t])
           }
         } else {
-          # death: trailing entries remain 0 (nondetections), NOT -1
+          # Death: trailing entries remain 0 (nondetections), NOT -1
           state <- 3
           y[i, t] <- 0
           break
         }
-      } else if (state == 2) {
-        # already exited (shouldn't reach here due to break)
-        # do nothing
-        break
-      } else if (state == 3) {
-        # already dead (shouldn't reach here due to break)
-        # trailing 0s already in place
+      } else {
+        # Already exited or dead (shouldn't reach here due to break)
         break
       }
     }
@@ -207,30 +188,51 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
   ))
 }
 
+
 # Simulate data
 sim_data <- simulate_cjs_data(true_params, individual_data, n_occasions)
 
 
-# Print summary of simulated data
-cat("Simulation Summary:\n")
-cat("Number of individuals:", n_individuals, "\n")
-cat("Number of occasions:", n_occasions, "\n")
-cat("Detection summary by occasion:\n")
 
-for (occ in 1:n_occasions) {
-  detections <- table(sim_data$y[, occ], useNA = "always")
-  cat("Occasion", occ, ":")
-  cat(" Detected=", detections["1"], 
-      " Not detected=", detections["0"],
-      " Terminal=", detections["2"],
-      " Masked=", detections["-1"], "\n")
+# ============================================================================
+# DATA DIAGNOSTICS
+# ============================================================================
+
+cat("\n=== SIMULATED DATA DIAGNOSTICS ===\n")
+
+cat("\nObservations by type:\n")
+cat("Total obs (not -1):", sum(sim_data$y != -1), "\n")
+cat("Detections (y=1):", sum(sim_data$y == 1, na.rm = TRUE), "\n")
+cat("Non-detections (y=0):", sum(sim_data$y == 0, na.rm = TRUE), "\n")
+cat("Observed exits (y=2):", sum(sim_data$y == 2, na.rm = TRUE), "\n")
+
+cat("\nObserved exits by occasion:\n")
+total_observed_exits <- 0
+for(t in 1:n_occasions) {
+  n_exit <- sum(sim_data$y[,t] == 2, na.rm = TRUE)
+  total_observed_exits <- total_observed_exits + n_exit
+  cat("Occasion", t, ":", n_exit, "observed exits\n")
 }
 
-# True parameter summary
-cat("\nTrue parameter ranges:\n")
-cat("Survival (phi): ", round(range(sim_data$phi_true, na.rm = TRUE), 3), "\n")
-cat("Exit prob (psi): ", round(range(sim_data$psi_true, na.rm = TRUE), 3), "\n") 
-cat("Detection prob (p): ", round(range(sim_data$p_true[, -1], na.rm = TRUE), 3), "\n")
+# Note: We can't directly count unobserved exits from y matrix alone
+# (they look identical to deaths), but we know the true exit rate from simulation
+cat("\nNote: Unobserved exits look identical to deaths/censoring in the observed data.\n")
+cat("Total observed exits (y=2):", total_observed_exits, "\n")
+cat("Expected detection rate of exits ~", round(mean(sim_data$p_true[,2:n_occasions]), 2), 
+    "(based on average detection probability)\n")
+
+cat("\nAverage detection probability by occasion (from simulation):\n")
+for(t in 1:n_occasions) {
+  cat("Occasion", t, ":", round(mean(sim_data$p_true[, t]), 3), "\n")
+}
+
+cat("\nSurvival by injury level (mean occasions seen):\n")
+for(inj in 1:n_injury_levels) {
+  idx <- individual_data$injury == inj
+  last_seen <- rowSums(sim_data$y[idx,] > 0, na.rm = TRUE)
+  cat("Injury", inj, ": mean =", round(mean(last_seen), 2), 
+      ", SD =", round(sd(last_seen), 2), "\n")
+}
 
 
 ## VISUALIZE SIMS --------------------------------------------------------------
@@ -389,8 +391,6 @@ tryCatch({
   cat("Error in simulation study:", e$message, "\n")
   cat("This may indicate structural issues in the Stan model.\n")
 })
-
-
 
 
 

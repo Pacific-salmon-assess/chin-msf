@@ -227,8 +227,11 @@ model {
         real psi_t = (t <= n_occ_minus_1) ? psi[i, t] : 0.0;
         real p_t = p[i, t];
         
-        // Not seen again = (die) OR (survive AND exit) OR (survive AND stay AND not detected AND not seen after)
-        chi[t] = (1 - phi_t) + phi_t * psi_t + phi_t * (1 - psi_t) * (1 - p_t) * chi[t + 1];
+        // Not detected again = (die) OR (survive AND exit undetected) OR (survive AND stay AND not detected AND not seen after)
+        // Exit can be detected (y=2) or undetected (y=0), only undetected exits go into chi
+        chi[t] = (1 - phi_t) + 
+                 phi_t * psi_t * (1 - p_t) +  // Exit but not detected
+                 phi_t * (1 - psi_t) * (1 - p_t) * chi[t + 1];  // Stay, not detected, never seen after
       }
       
       // Observations from first+1 to last
@@ -259,28 +262,42 @@ generated quantities {
   array[nind, n_occasions] int y_rep;
 
   for (i in 1:nind) {
-    int z = 1;
+    int z = 1;  // 1=alive-in-system, 2=exited, 3=dead
+    int exit_observed = 0;  // Track if we've observed an exit
+    
     for (t in 1:n_occasions) {
+      // State transitions (only if alive and haven't exited)
       if (t > 1 && z == 1 && t - 1 <= n_occ_minus_1) {
         int survive = bernoulli_rng(phi[i, t - 1]);
         if (survive == 1) {
-          int exit = bernoulli_rng(psi[i, t - 1]);
-          if (exit == 1) z = 2;
+          int exit_event = bernoulli_rng(psi[i, t - 1]);
+          if (exit_event == 1) {
+            z = 2;  // Fish has exited
+          }
         } else {
-          z = 3;
+          z = 3;  // Fish has died
         }
       }
-
-      if (y[i, t] == -1) {
+      
+      // Observations
+      if (y[i, t] == -1 || exit_observed == 1) {
+        // Either original data was masked, or we've observed exit and are masking
         y_rep[i, t] = -1;
-      } else {
-        if (z == 1) {
-          y_rep[i, t] = bernoulli_rng(p[i, t]);
-        } else if (z == 2) {
-          y_rep[i, t] = 2;
+      } else if (z == 1) {
+        // Alive in system: may be detected
+        y_rep[i, t] = bernoulli_rng(p[i, t]);
+      } else if (z == 2) {
+        // Exited: may observe exit (y=2) or just see non-detection (y=0)
+        int detect_exit = bernoulli_rng(p[i, t]);
+        if (detect_exit == 1) {
+          y_rep[i, t] = 2;  // Observed exit
+          exit_observed = 1;  // Mark that we've observed exit (mask future)
         } else {
-          y_rep[i, t] = 0;
+          y_rep[i, t] = 0;  // Unobserved exit (looks like non-detection/death)
         }
+      } else {
+        // Dead (z == 3)
+        y_rep[i, t] = 0;
       }
     }
   }

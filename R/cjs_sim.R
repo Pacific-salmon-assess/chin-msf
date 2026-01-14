@@ -29,6 +29,9 @@ true_params <- list(
   alpha_yr_phi = c(-0.15, 0, 0.15),           # Modest year variation
   beta_date_phi = 0.25,                        # Tag date effect
   beta_injury_phi = -0.6,                      # Strong negative injury effect
+  # delta = rep(1/(n_injury_levels - 1), n_injury_levels - 1),  # Equal spacing
+  # delta_inj = c(0, cumsum(delta)),  # [0, 0.33, 0.67, 1.0]
+  delta_inj = c(0, 0.06, 0.53, 1),
   
   # Detection parameters - good detection with stability
   alpha_p = 0.8,                # ~69% average detection
@@ -47,14 +50,9 @@ cat("\n=== EXPECTED PROBABILITIES ===\n")
 
 cat("\nSurvival probabilities by injury level (average across other covariates):\n")
 for(inj in 1:n_injury_levels) {
-  # Calculate cumulative effect for this injury level
-  if(inj == 1) {
-    delta_effect <- 0
-  } else {
-    # Assume equal spacing for preview (will be estimated)
-    delta_effect <- (inj - 1) / (n_injury_levels - 1)
-  }
-  phi_mean <- plogis(true_params$alpha_phi + true_params$beta_injury_phi * delta_effect)
+  phi_mean <- plogis(
+    true_params$alpha_phi + true_params$beta_injury_phi * true_params$delta_inj[inj]
+    )
   cat("  Injury", inj, ":", round(phi_mean, 3), "\n")
 }
 
@@ -81,17 +79,12 @@ individual_data <- tibble(
   tag_date_z = rnorm(n_individuals, 0, 1),
   # Injury: levels 1-2 more common (70%), 3-4 less common (30%)
   injury = sample(1:n_injury_levels, n_individuals, replace = TRUE,
-                  prob = c(0.40, 0.30, 0.20, 0.10))
+                  prob = c(0.30, 0.30, 0.20, 0.20))
 )
 
 
 
 # Function to simulate detection histories
-params <- true_params
-ind_data <- individual_data
-n_occ <- n_occasions
-
-
 simulate_cjs_data <- function(params, ind_data, n_occ) {
   n_ind <- nrow(ind_data)
   n_occ_minus_1 <- n_occ - 1
@@ -123,12 +116,14 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
     
     # Survival and exit probabilities
     for (t in 1:n_occ_minus_1) {
-      phi[i, t] <- plogis(params$alpha_phi + 
-                          params$alpha_stk_phi[ind_data$stock[i]] +
-                          params$alpha_yr_phi[ind_data$year[i]] +
-                          params$alpha_t_phi[t] + 
-                          params$beta_date_phi * ind_data$tag_date_z[i] +
-                          params$beta_injury_phi * ind_data$injury[i])
+      phi[i, t] <- plogis(
+        params$alpha_phi + 
+          params$alpha_stk_phi[ind_data$stock[i]] +
+          params$alpha_yr_phi[ind_data$year[i]] +
+          params$alpha_t_phi[t] + 
+          params$beta_date_phi * ind_data$tag_date_z[i] +
+          params$beta_injury_phi * sum(params$delta_inj[1:ind_data$injury[i]])
+      )
       
       psi[i, t] <- plogis(params$alpha_psi + 
                           params$alpha_t_psi[t] + 
@@ -159,7 +154,6 @@ simulate_cjs_data <- function(params, ind_data, n_occ) {
             } else {
               y[i, t] <- 0  # Unobserved exit - just looks like non-detection
               # Do NOT mask - we don't know fish left!
-              # Subsequent occasions remain 0 (will naturally stay 0 due to break)
             }
             break  # Either way, fish is gone from system
           } else {
@@ -300,7 +294,7 @@ stan_data <- list(
   tag_date_z = individual_data$tag_date_z,
   n_injury = length(unique(individual_data$injury)),
   injury = individual_data$injury,
-  alpha_injury = rep(3, length(unique(individual_data$injury)) - 1)
+  alpha_injury = c(2, 3, 3) # data informed asymmetric prior but only weakly informative
 )
 
 # Function to fit model and evaluate performance
@@ -367,9 +361,6 @@ fit_and_evaluate <- function(stan_data, true_params, sim_data) {
   # Model diagnostics
   cat("\nModel Diagnostics:\n")
   diag_summary <- fit$diagnostic_summary()
-  # cat("Max Rhat:", round(max(diag_summary$rhat, na.rm = TRUE), 4), "\n")
-  # cat("Min ESS bulk:", round(min(diag_summary$ess_bulk, na.rm = TRUE), 0), "\n")
-  # cat("Min ESS tail:", round(min(diag_summary$ess_tail, na.rm = TRUE), 0), "\n")
   cat("Divergences:", sum(diag_summary$num_divergent), "\n")
   
   return(list(
@@ -392,14 +383,10 @@ tryCatch({
   cat("This may indicate structural issues in the Stan model.\n")
 })
 
+saveRDS(
+  results$fit,
+  file = here::here("data", "model_fits", "cjs_simulation_fit.rds")
+)
 
 
-# Save results for further analysis
-saveRDS(list(
-  simulated_data = sim_data,
-  stan_data = stan_data,
-  true_params = true_params,
-  individual_data = individual_data
-), file = here::here("data", "cjs_simulation_results.rds"))
 
-cat("\nSimulation data saved to data/cjs_simulation_results.rds\n")

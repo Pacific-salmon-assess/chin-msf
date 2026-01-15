@@ -10,7 +10,7 @@ library(tidyverse)
 library(cmdstanr)
 
 
-
+## import biological data
 dat <- readRDS(
   here::here("data", "msf_psl_clean.rds")
 ) %>% 
@@ -36,6 +36,7 @@ dat <- readRDS(
   )
 
 dat %>% group_by(new_inj) %>% tally()
+
 
 bute_det <- readRDS(
   here::here(

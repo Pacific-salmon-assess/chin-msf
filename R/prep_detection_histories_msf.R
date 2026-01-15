@@ -54,8 +54,6 @@ dat %>% group_by(new_inj) %>% tally()
 
 ## DETECTIONS DATA -------------------------------------------------------------
 
-dets_dfo <- readRDS(here::here("data", "detections_all.RDS"))
-
 
 # UBC recaptures (necessary to filter out duplicate detections)
 ubc_recap <- readRDS(
@@ -107,7 +105,6 @@ dets_ubc1 <- readRDS(
       ),
     marine = case_when(
       latitude > 49 & longitude > -123.25 ~ "no", # fraser
-      latitude < 47 & longitude > -123.95 ~ "no", # columbia
       latitude > 48.7 & latitude < 48.8 & longitude > -123.7 & 
         longitude < -123.62 ~ "no", #cowichan
       latitude > 48.5 & latitude < 49 & longitude < -124 & 
@@ -126,23 +123,25 @@ rel_dum <- dat %>%
   ) %>% 
   mutate(
     receiver_sn = "release",
+    station_name = NA,
     marine = "yes"
   ) %>% 
   select(
     fish, acoustic, receiver_sn, date_time = release_time, latitude,
-    longitude, marine
+    longitude, station_name, marine
   )
 recap_dum <- ubc_recap %>% 
   filter(fish %in% rel_dum$fish) %>% 
   mutate(
     receiver_sn = "caught",
+    station_name = NA,
     marine = ifelse(in_river == "yes", "no", "yes"),
     latitude = NaN,
     longitude = NaN
   ) %>% 
   select(
     fish, acoustic, receiver_sn, date_time = harvest_date, latitude,
-    longitude, marine
+    longitude, station_name, marine
   )
 
 dets_ubc <- list(
@@ -150,7 +149,7 @@ dets_ubc <- list(
     mutate(receiver_sn = as.character(receiver_sn)) %>% 
     select(
       fish, acoustic, receiver_sn, date_time = date, latitude, longitude, 
-      marine
+      station_name = receiver_group, marine
     ),
   rel_dum,
   recap_dum
@@ -160,105 +159,100 @@ dets_ubc <- list(
 
 
 
-
-# check locations
-ubc_locs <- dets_ubc1 %>% 
-  select(latitude, longitude, marine) %>% 
-  distinct()
-
-base_map <- readRDS(here::here("data", "base_map.RDS"))
-base_map +
-  geom_point(
-    data = ubc_locs,
-    aes(x = longitude, y = latitude,
-        color = marine)
-  ) +
-  # coord_sf(xlim = c(-124.5, -123.5), ylim = c(48, 49)) +
-  coord_sf(xlim = c(-129, -121), ylim = c(46, 51)) +
-  ggsidekick::theme_sleek()
-
-
-
-dets_bark <- readRDS(
-  here::here(
-    "data", "ubc", "psl_barkley_dets.RDS"
-  )
-)
+dets_dfo1 <- readRDS(here::here("data", "detections_all.RDS"))
+dets_dfo <- dets_dfo1 %>% 
+  left_join(
+    ., 
+    dat %>%
+      mutate(vemco_code = paste(acoustic, year, sep = "_")) %>% 
+      select(vemco_code, fish, acoustic),
+    by = "vemco_code") %>% 
+  filter(
+    !is.na(fish),
+    # remove detections of individual detected over multiple weeks on Beecher array
+    # (assumed tagging mortality)
+    !(vemco_code == "62101_2024" & receiver != "release")
+  ) %>% 
+  select(
+    fish, acoustic, receiver_sn, date_time, latitude, longitude, station_name, 
+    marine
+  ) 
 
 
-
-
-
-
-
-
-
+# combine detections and add region classifiers to ID terminal locations
+full_dets <- rbind(dets_dfo, dets_ubc) %>% 
+  left_join(
+    ., 
+    dat %>% 
+      select(fish, new_inj, stock, stock_group, fl, year, project), 
+    by = "fish") %>% 
+  mutate(
+    det = 1,
+    stock_group = case_when(
+      stock_group %in% c(
+        "NorthBC", "Southern Mainland-Southern Fjords_FA_0.x"
+        ) ~ "SOMN",
+      stock %in% c("SNOHOMISH_RIVER", "NOOKSACK_RIVER", "SKAGIT_RIVER", 
+                   "SKYKOMISH_RIVER") ~ "N_Puget",
+      stock_group == "PugetSo" ~ "S_Puget",
+      TRUE ~ stock_group
+    ),
+    region = case_when(
+      marine == "no" ~ "in_river",
+      longitude < -125.5 & latitude < 50 ~ "wcvi",
+      longitude < -125.5 & latitude > 50 ~ "qcs",
+      longitude < -124 & latitude > 49.3 ~ "nsog",
+      longitude > -123.5 & longitude < -122.75 & 
+        latitude > 48 ~ "ssog",
+      longitude > -123.65 & longitude < -123 & 
+        latitude > 48.5 ~ "ssog",
+      longitude <= -124.46 & latitude > 48.5 ~ "wcvi",
+      longitude > -124.46 & longitude < -123.3 & 
+        latitude > 48 &  latitude < 48.6 ~ "jdf",
+      longitude > -123.2 & latitude <= 48.14 & 
+        latitude > 46.9 ~ "puget",
+      longitude < -124.17 & latitude > 46.9 ~ "nwwa",
+      longitude > -124.02 & latitude < 46.3 ~ "columbia",
+      latitude < 47 ~ "swwa_or",
+    ),
+    terminal = case_when(
+      region == "in_river" ~ "yes",
+      region == "puget" & latitude < 47.8 & stock_group == "S_Puget" ~ "yes",
+      TRUE ~ "no"
+    )
+  ) 
 
 
 ## Generate spatially explicit detection history consisting of binary detection
 # histories with each encounter representing a distinct array. Encounter order
 # varies among stocks so that off route encounters occur before en route
 
-full_dets <- dets_in %>% 
-  filter(vemco_code %in% chin$vemco_code) %>% 
-  left_join(., 
-            chin %>% 
-              dplyr::select(vemco_code, stock_group, agg, stock, 
-                            deployment_time), 
-            by = "vemco_code") %>% 
-  mutate(
-    week = lubridate::week(date_time),
-    det = 1
-  ) %>% 
-  mutate(
-    region = case_when(
-      receiver == "release" ~ "deploy",
-      grepl("BO", station_name) ~ "bonn",
-      # divide upstream and downstream fraser
-      (region == "fraser" | (region == "river" & latitude > 49)) &
-        longitude > -122.5 ~ "fraser_2",
-      (region == "fraser" | (region == "river" & latitude > 49)) &
-        (longitude < -122.5 & longitude > -123) ~ "fraser_1",
-      (longitude > -124.15 & longitude < -123.65 &
-           latitude < 46.3 & latitude > 45) ~ "swwa_or",
-      region %in% c("river", "columbia", "swwa_or") &
-        (longitude > -124.15 & longitude < -121.94 &
-           latitude < 46.3 & latitude > 45) ~ "lower_col",
-      station_name == "UVic" & latitude < 50 ~ "sog",
-      region == "puget" & latitude < 47.3 ~ "in_river",
-      region == "wa_rivers" ~ "in_river",
-      region == "river" ~ "in_river", #fish caught in terminal locations
-      marine == "no" ~ "in_river",
-      grepl("pit", receiver) ~ "in_river",
-      region == "willapa" ~ "nwwa",
-      region == "wcvi" & latitude < 48.405 & longitude > -125.5 ~ "nwwa",
-      region == "fraser" ~ "in_river",
-      region == "bark_snd" & latitude > 49.1 ~ "in_river",
-      region == "bark_snd" & latitude < 49.1 ~ "wcvi",
-      region == "disc_isl" & latitude > 49.25 ~ "nevi",
-      TRUE ~ region
-    )
-  ) %>%
-  dplyr::select(-stock) %>% 
-  # remove detections of individual detected over multiple weeks on Beecher array
-  # (assumed tagging mortality)
-  filter(
-    !(vemco_code == "62101_2024" & receiver != "release")
-  )
 
 
-# check new assignments
-full_dets_locs <- full_dets %>%
-  filter(!region == "deploy") %>%
-  select(latitude, longitude, region, marine) %>%
-  distinct()
+# check locations
 base_map <- readRDS(here::here("data", "base_map.RDS"))
+dd_locs <- full_dets %>%
+  select(latitude, longitude, region) %>%
+  distinct() %>%
+  filter(!is.na(latitude))
+
 base_map +
-  coord_fixed(xlim = c(-127.5, -122), ylim = c(47, 51)) +
-  geom_point(data = full_dets_locs,
-             aes(x = longitude, y = latitude,
-                 fill = region),
-             inherit.aes = FALSE, alpha = 0.6, shape = 21)
+  geom_point(
+    data = dd_locs,
+    aes(x = longitude, y = latitude,
+        color = region)
+  ) +
+  # coord_sf(xlim = c(-123.8, -123.5), ylim = c(48.6, 49)) +
+  coord_sf(xlim = c(-128.5, -122), ylim = c(46, 51)) +
+  ggsidekick::theme_sleek()
+
+
+# dets_bark <- readRDS(
+#   here::here(
+#     "data", "ubc", "psl_barkley_dets.RDS"
+#   )
+# )
+
 
 
 array_key <- read.csv(
@@ -279,7 +273,10 @@ det_dat1 <- full_dets %>%
       stock_group == "Fraser" & region == "in_river", "fraser_2", region
       )
   ) %>% 
-  left_join(., array_key, by = c("stock_group", "region")) %>%
+  left_join(., array_key, by = c("stock_group", "region"))
+
+
+det_dat2 <- det_dat1 %>%
   # define detections
   mutate(
     # duration in days

@@ -1,6 +1,6 @@
 ### CJS Model Simulation and Validation
 ## Simulate data for MSF CJS model and test model performance
-## Created to evaluate stan/msf-cjs-v3.stan
+## Created to evaluate stan/msf-cjs-v3.1.stan
 
 library(tidyverse)
 library(cmdstanr)

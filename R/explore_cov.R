@@ -26,7 +26,6 @@ ggplot(dat, aes(x = project, y = fl)) +
   geom_boxplot() +
   ggsidekick::theme_sleek()
 
-
 ## LIPID
 ggplot(dat, aes(x = project, y = lipid)) +
   geom_boxplot() +
@@ -58,8 +57,8 @@ ggplot(dat, aes(x = yday, y = sst)) +
 
 
 ## INJURIES
-ggplot(dat, aes(x = as.factor(fin_sev), y = fin_num)) +
-  geom_boxplot() +
+ggplot(dat, aes(x = fin_sev, y = fin_num)) +
+  geom_jitter() +
   ggsidekick::theme_sleek()
 
 ggplot(dat, aes(x = project, fill = factor(fin_sev))) +

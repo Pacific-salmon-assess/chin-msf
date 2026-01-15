@@ -140,7 +140,7 @@ transformed parameters {
 
 model {
   // Priors
-  alpha_phi ~ normal(1.0, 1.0);
+  alpha_phi ~ normal(1.5, 1);
   to_vector(alpha_yr_phi_z) ~ normal(0, 1);
   to_vector(alpha_stk_phi_z) ~ normal(0, 1);
   to_vector(alpha_t_phi_z) ~ normal(0, 1);

@@ -180,11 +180,11 @@ dets_dfo <- dets_dfo1 %>%
 
 
 # combine detections and add region classifiers to ID terminal locations
-full_dets <- rbind(dets_dfo, dets_ubc) %>% 
+det_dat1 <- rbind(dets_dfo, dets_ubc) %>% 
   left_join(
     ., 
     dat %>% 
-      select(fish, new_inj, stock, stock_group, fl, year, project), 
+      select(fish, release_time, new_inj, stock, stock_group, fl, year, project), 
     by = "fish") %>% 
   mutate(
     det = 1,
@@ -222,13 +222,6 @@ full_dets <- rbind(dets_dfo, dets_ubc) %>%
     )
   ) 
 
-
-## Generate spatially explicit detection history consisting of binary detection
-# histories with each encounter representing a distinct array. Encounter order
-# varies among stocks so that off route encounters occur before en route
-
-
-
 # check locations
 base_map <- readRDS(here::here("data", "base_map.RDS"))
 dd_locs <- full_dets %>%
@@ -255,45 +248,33 @@ base_map +
 
 
 
-array_key <- read.csv(
-  here::here("data", "surv_segment_key_2023.csv")
-  ) %>% 
-  # remove consideration that Puget Sound is terminal for south sound
-  mutate(
-    terminal = ifelse(
-      stock_group == "South Puget" & region == "puget", "no", terminal
-      )
-  )
-
-
-det_dat1 <- full_dets %>% 
-  mutate(
-    # rename in-river obs
-    region = ifelse(
-      stock_group == "Fraser" & region == "in_river", "fraser_2", region
-      )
-  ) %>% 
-  left_join(., array_key, by = c("stock_group", "region"))
-
+## Generate spatially explicit detection history consisting of binary detection
+# histories with each encounter representing a distinct array. Encounter order
+# varies among stocks so that off route encounters occur before en route
 
 det_dat2 <- det_dat1 %>%
   # define detections
   mutate(
     # duration in days
-    time_since_tag = as.numeric((date_time - deployment_time) / (60 * 60 * 24)), 
+    time_since_tag = as.numeric((date_time - release_time) / (60 * 60 * 24)), 
+    # 43 fish tagged in cr-jdf have detections preceding release time (<1 hr); 
+    # assume these were from local receiver with incorrect time correction and
+    # adjust to be shortly after release
+    time_since_tag = ifelse(
+      receiver_sn != "release" & time_since_tag <= 0, 0.01, time_since_tag
+      ),
     time_bin = cut(
       time_since_tag,
-      breaks = c(0, 1, 5, 10, 15, 30, Inf),
+      breaks = c(0, 1, 5, 10, 15, 20, Inf),
       right = TRUE,
       labels = FALSE
     ),
-    time_bin = ifelse(receiver == "release", 0, time_bin) + 1,
-    terminal = ifelse(station_name == "caught", "yes", terminal)
+    time_bin = ifelse(receiver_sn == "release", 0, time_bin) + 1
   ) 
 
 # collapse to one observation per bin and individual
-det_dat2 <- det_dat1 %>%
-  group_by(vemco_code, time_bin) %>%
+det_dat3 <- det_dat2 %>%
+  group_by(fish, time_bin) %>%
   summarize(
     y = case_when(
       any(terminal == "yes") ~ 2,    # Exit takes precedence
@@ -302,17 +283,18 @@ det_dat2 <- det_dat1 %>%
     ),
     .groups = "drop"
   ) %>% 
-  arrange(vemco_code, time_bin)
+  arrange(fish, time_bin)
 
-det_dat_wide <- det_dat2 %>%
+
+det_dat_wide <- det_dat3 %>%
   pivot_wider(names_from = time_bin, values_from = y, values_fill = 0,
               names_sort = TRUE # ensure ascending order
               ) %>%
-  arrange(vemco_code)
+  arrange(fish)
 
 det_mat <- det_dat_wide[ , -1]  # Remove ID
 
-# Mask values after first 2
+# Mask values after exit observed (i.e. first "2")
 for (i in 1:nrow(det_mat)) {
   for (j in 2:ncol(det_mat)) {
     if (det_mat[i, j - 1] == 2 | det_mat[i, j - 1] == -1) {
@@ -321,23 +303,26 @@ for (i in 1:nrow(det_mat)) {
   }
 }
 colnames(det_mat) <- paste(
-  "det_", c("release", "0-1", "1-5", "5-10", "10-15", "15-30", ">30"), sep = ""
+  "det_", 
+  c("release", "day1", "day5", "day10", "day15", "day20", "past_day20"),
+  sep = ""
   )
 
 det_dat_out <- cbind(
-  vemco_code = det_dat_wide$vemco_code, det_mat
+  fish = det_dat_wide$fish, det_mat
   ) %>% 
   left_join(
     ., 
-    chin %>% 
-      select(vemco_code, yday, year, fl, clip, stock_group, hook_loc, injury, 
-             scale_loss, fin_dam),
-    by = "vemco_code"
+    dat %>% 
+      select(fish, project, yday, year, fl, stock_group, 
+             # hook_loc, injury, scale_loss, fin_dam,
+             new_inj),
+    by = "fish"
   ) %>% 
   # add single detection of individual detected over multiple weeks on Beecher array
   # (assumed tagging mortality)
   mutate(
-    `det_0-1` = ifelse(vemco_code == "62101_2024", 1, `det_0-1`)
+    det_day1 = ifelse(fish == "msf_01", 1, det_day1)
   )
 
 saveRDS(

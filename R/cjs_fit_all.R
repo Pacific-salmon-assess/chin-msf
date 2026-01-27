@@ -582,7 +582,11 @@ phi_summary_injury <- data.frame(
   mutate(
     median = NA,
     lower_90 = NA,
-    upper_90 = NA
+    upper_90 = NA,
+    injury_label = factor(
+      as.factor(injury_level),
+      labels = c("Minor", "Moderate", "Severe", "Eye")
+    )
   )
 
 for (i in 1:n_injury) {
@@ -591,13 +595,6 @@ for (i in 1:n_injury) {
   phi_summary_injury$upper_90[i] <- quantile(phi_calcs_injury[, i], 0.95)
 }
 
-# Add injury category labels if you have them
-phi_summary_injury$injury_label <- factor(
-  as.factor(phi_summary_injury$injury_level),
-  labels = c("Minor", "Moderate", "Severe", "Eye")
-)
-
-# Plot
 ggplot(phi_summary_injury, aes(x = injury_label, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
@@ -608,6 +605,7 @@ ggplot(phi_summary_injury, aes(x = injury_label, y = median)) +
   ggsidekick::theme_sleek()
 
 
+# how does delta change across levels?
 cum_delta_summary <- data.frame(
   injury_level = 1:n_injury,
   median = NA,
@@ -637,6 +635,103 @@ ggplot(cum_delta_summary, aes(x = injury_level, y = median)) +
     y = "Cumulative Delta (Injury Severity Score)"
   ) +
   ggsidekick::theme_sleek()
+
+
+## EXIT PROBABILITY ------------------------------------------------------------
+
+# how does exit probability vary among events
+draws_psi <- fit$draws(variables = c("alpha_psi", "beta_t_psi", "alpha_t_psi"), 
+                       format = "draws_matrix")
+
+alpha_psi_draws <- as.vector(draws_psi[, "alpha_psi"])
+beta_t_psi_draws <- as.vector(draws_psi[, "beta_t_psi"])
+
+# Extract time-specific random effects
+n_occ_minus_1 <- stan_data$n_occasions - 1
+alpha_t_psi_draws <- draws_psi[, grepl("alpha_t_psi\\[", colnames(draws_psi))]
+
+# Calculate t_index (centered time index from transformed data)
+t_index <- 1:n_occ_minus_1 - (n_occ_minus_1 + 1) / 2.0
+
+# Calculate exit probability for each time period
+n_draws <- nrow(draws_psi)
+psi_calcs <- matrix(NA, nrow = n_draws, ncol = n_occ_minus_1)
+
+for (t in 1:n_occ_minus_1) {
+  logit_psi <- alpha_psi_draws + 
+    # alpha_t_psi_draws[, t] +
+    beta_t_psi_draws * t_index[t]
+  psi_calcs[, t] <- plogis(logit_psi)
+}
+
+# Summarize across detection events
+psi_summary <- data.frame(
+  interval = 1:n_occ_minus_1,
+  occasion = 2:(n_occ_minus_1 + 1)  # Exit happens between occasions
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA
+  )
+
+for (i in 1:n_occ_minus_1) {
+  psi_summary$median[i] <- median(psi_calcs[, i])
+  psi_summary$lower_90[i] <- quantile(psi_calcs[, i], 0.05)
+  psi_summary$upper_90[i] <- quantile(psi_calcs[, i], 0.95)
+}
+
+ggplot(psi_summary, aes(x = occasion, y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_point() +
+  labs(
+    x = "Detection Occasion",
+    y = "Exit Probability"
+    ) +
+  ggsidekick::theme_sleek()
+
+
+## date effects 
+draws_psi_day <- fit$draws(variables = c("alpha_psi", "beta_date_psi"), 
+                           format = "draws_matrix")
+
+alpha_psi_draws <- as.vector(draws_psi_day[, "alpha_psi"])
+beta_day_draws <- as.vector(draws_psi_day[ , "beta_date_psi"])
+new_day_seq <- seq(-2.3, 3.05, length = 100)
+
+psi_calcs_day <- matrix(
+  NA, nrow = nrow(draws_psi_day), ncol = length(new_day_seq)
+)
+for (i in seq_along(new_day_seq)) {
+  logit_psi <- alpha_psi_draws + beta_day_draws * new_day_seq[i]
+  psi_calcs_day[, i] <- plogis(logit_psi)
+}
+
+psi_summary_day <- data.frame(
+  day_z = new_day_seq
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA,
+    yday = (day_z * sd(det_dat$yday)) + mean(det_dat$yday)
+  ) 
+
+for (i in 1:nrow(psi_summary_day)) {
+  psi_summary_day$median[i] <- median(psi_calcs_day[, i])
+  psi_summary_day$lower_90[i] <- quantile(psi_calcs_day[, i], 0.05)
+  psi_summary_day$upper_90[i] <- quantile(psi_calcs_day[, i], 0.95)
+}
+
+ggplot(psi_summary_day, aes(x = yday, y = median)) +
+  geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
+  geom_line() +
+  labs(
+    x = "Tagging Day",
+    y = "Exit Probability",
+  ) +
+  ggsidekick::theme_sleek()
+
 
 
 # AMONG GROUP VARIABILITY ------------------------------------------------------

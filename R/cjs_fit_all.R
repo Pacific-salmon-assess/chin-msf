@@ -30,16 +30,20 @@ det_dat <- readRDS(
     fl_z = scale(fl) %>% 
       as.numeric(),
     year_project_n = as.numeric(year_project),
-    fish_n = row_number(),
+    fish_n = row_number()#,
     # define individuals with high probability of observing terminal detection
     # (i.e. exit) based on stock, year and project
-    term_det = case_when(
-      project == "cr-bam" & stock_group == "wcvi" ~ 1,
-      stock_group == "fraser" ~ 1,
-      project == "msf" & stock_group == "S_Puget" ~ 1,
-      TRUE ~ 0
-    )
+    # term_det = case_when(
+    #   project == "cr-bam" & stock_group == "wcvi" ~ 1,
+    #   stock_group == "fraser" ~ 1,
+    #   project == "msf" & stock_group == "S_Puget" ~ 1,
+    #   TRUE ~ 0
+    # )
   )
+
+det_dat %>% 
+  group_by(new_inj) %>% 
+  tally()
 
 yp_key <- det_dat %>% 
   select(year, project, year_project, yr_proj = year_project_n) %>% 
@@ -56,7 +60,7 @@ det_dat_long <- det_dat %>%
     interval = factor(
       interval,
       levels = c("release", "day1", "day5", "day10", 
-                 "day15", "day20", "past_day20")
+                 "day15", "day20", "day25", "past_day25")
     ),
     # bin first exit and subsequent censoring as same
     obs_new = ifelse(obs %in% c("2", "-1"), -1, obs),
@@ -134,6 +138,8 @@ diags %>%
 
 
 draws <- fit$draws(format = "draws_df")
+
+hist(boot::inv.logit(rnorm(1000, -2.5, 1) + rnorm(1000, 0.25, 0.5)))
 
 
 ## POSTERIOR PREDICTIVE CHECK --------------------------------------------------
@@ -296,7 +302,7 @@ for (j in 1:n_yr_proj) {
 
 p_summary <- expand.grid(
   yr_proj = 1:n_yr_proj,
-  occasion = 2:(n_occ_minus_1 + 1)  # Occasions 2-7
+  occasion = 2:(n_occ_minus_1 + 1)  
 ) %>%
   mutate(
     median = NA,
@@ -345,7 +351,7 @@ for (t in 1:n_occ_minus_1) {
 }
 
 phi_summary <- expand.grid(
-  occasion = 2:(n_occ_minus_1 + 1)  # Occasions 2-7
+  occasion = 2:(n_occ_minus_1 + 1)  
 ) %>%
   mutate(
     median = NA,
@@ -368,7 +374,6 @@ ggplot(phi_summary, aes(x = occasion, y = median)) +
     x = "Detection Occasion",
     y = "Survival Probability",
   ) +
-  scale_y_continuous(limits = c(0.9, 1)) +
   ggsidekick::theme_sleek()
 
 
@@ -387,7 +392,7 @@ cum_surv_calcs <- cbind(
 )
 
 
-interval_days <- c(0, 1, 4, 5, 5, 5)  # Days at each occasion
+interval_days <- c(0, 1, 4, 5, 5, 5, 5)  # Days at each occasion
 days_elapsed <- cumsum(interval_days)     # Cumulative days: 0, 1, 6, 11, 16, 21, 26
 
 cum_surv_summary <- data.frame(
@@ -397,7 +402,7 @@ cum_surv_summary <- data.frame(
   upper_90 = apply(cum_surv_calcs, 2, quantile, probs = 0.95)
 ) %>% 
   filter(
-    !occasion == "7"
+    !occasion == "8"
   ) %>% 
   mutate(
     day = days_elapsed
@@ -425,8 +430,9 @@ n_yr_proj <- stan_data$n_yr_proj
 phi_calcs_yp <- matrix(NA, nrow = nrow(draws_phi_yp), ncol = n_yr_proj)
 for (i in 1:n_yr_proj) {
   col_name <- paste0("alpha_yr_proj_phi[", i, "]")
-  logit_phi <- draws_phi_yp[, col_name] + alpha_phi_draws 
+  logit_phi <- draws_phi_yp[, col_name] + alpha_phi_draws
   phi_calcs_yp[, i] <- plogis(logit_phi)
+  # phi_calcs_yp[, i] <- draws_phi_yp[, col_name]
 }
 
 phi_summary_yp <- data.frame(
@@ -493,7 +499,6 @@ ggplot(phi_summary_fl, aes(x = fl, y = median)) +
     x = "Fork Length",
     y = "Survival Probability",
   ) +
-  scale_y_continuous(limits = c(0.75, 1)) +
   ggsidekick::theme_sleek()
 
 
@@ -536,5 +541,184 @@ ggplot(phi_summary_day, aes(x = yday, y = median)) +
     x = "Tagging Day",
     y = "Survival Probability",
   ) +
-  scale_y_continuous(limits = c(0.65, 1)) +
   ggsidekick::theme_sleek()
+
+
+## injury effects
+draws_phi_injury <- fit$draws(
+  variables = c("alpha_phi", "beta_injury_phi", "delta"), 
+  format = "draws_matrix"
+)
+
+alpha_phi_draws <- as.vector(draws_phi_injury[, "alpha_phi"])
+beta_injury_draws <- as.vector(draws_phi_injury[, "beta_injury_phi"])
+
+n_injury <- stan_data$n_injury
+delta_draws <- draws_phi_injury[, grepl("delta\\[", colnames(draws_phi_injury))]
+
+# Calculate cumulative injury effect for each injury level
+# Recreate delta_inj transformation: delta_inj = append_row(0, delta)
+n_draws <- nrow(draws_phi_injury)
+
+phi_calcs_injury <- matrix(NA, nrow = n_draws, ncol = n_injury)
+
+for (inj in 1:n_injury) {
+  if (inj == 1) {
+    # First injury level: cumsum = 0
+    cum_delta <- rep(0, n_draws)
+  } else {
+    # Subsequent levels: cumsum of delta[1] through delta[inj-1]
+    cum_delta <- rowSums(as.matrix(delta_draws[, 1:(inj - 1), drop = FALSE]))
+  }
+  
+  logit_phi <- alpha_phi_draws + beta_injury_draws * cum_delta
+  phi_calcs_injury[, inj] <- plogis(logit_phi)
+}
+
+# Summarize across injury levels
+phi_summary_injury <- data.frame(
+  injury_level = 1:n_injury
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA
+  )
+
+for (i in 1:n_injury) {
+  phi_summary_injury$median[i] <- median(phi_calcs_injury[, i])
+  phi_summary_injury$lower_90[i] <- quantile(phi_calcs_injury[, i], 0.05)
+  phi_summary_injury$upper_90[i] <- quantile(phi_calcs_injury[, i], 0.95)
+}
+
+# Add injury category labels if you have them
+phi_summary_injury$injury_label <- factor(
+  as.factor(phi_summary_injury$injury_level),
+  labels = c("Minor", "Moderate", "Severe", "Eye")
+)
+
+# Plot
+ggplot(phi_summary_injury, aes(x = injury_label, y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_point() +
+  labs(
+    x = "Injury Level",
+    y = "Survival Probability"
+    ) +
+  ggsidekick::theme_sleek()
+
+
+cum_delta_summary <- data.frame(
+  injury_level = 1:n_injury,
+  median = NA,
+  lower_90 = NA,
+  upper_90 = NA
+)
+
+for (inj in 1:n_injury) {
+  if (inj == 1) {
+    cum_delta_summary$median[inj] <- 0
+    cum_delta_summary$lower_90[inj] <- 0
+    cum_delta_summary$upper_90[inj] <- 0
+  } else {
+    cum_delta <- rowSums(as.matrix(delta_draws[, 1:(inj - 1), drop = FALSE]))
+    cum_delta_summary$median[inj] <- median(cum_delta)
+    cum_delta_summary$lower_90[inj] <- quantile(cum_delta, 0.05)
+    cum_delta_summary$upper_90[inj] <- quantile(cum_delta, 0.95)
+  }
+}
+
+ggplot(cum_delta_summary, aes(x = injury_level, y = median)) +
+  geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+  labs(
+    x = "Injury Level",
+    y = "Cumulative Delta (Injury Severity Score)"
+  ) +
+  ggsidekick::theme_sleek()
+
+
+# AMONG GROUP VARIABILITY ------------------------------------------------------
+
+## i.e. sigmas for all parameters
+sigma_draws <- fit$draws(variables = c("sigma_alpha_t_phi", 
+                                       "sigma_alpha_yr_proj_phi",
+                                       "sigma_alpha_t_psi",
+                                       "sigma_alpha_yr_proj_t_p"),
+                         format = "draws_df")
+
+
+sigma_long_post <- sigma_draws %>%
+  select(starts_with("sigma")) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "parameter",
+    values_to = "value"
+  ) %>%
+  mutate(
+    # Create cleaner labels
+    param_label = case_when(
+      parameter == "sigma_alpha_t_phi" ~ "Time (phi)",
+      parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
+      parameter == "sigma_alpha_t_psi" ~ "Time (psi)",
+      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Time (p)"
+    ),
+    param_type = case_when(
+      str_detect(parameter, "phi") ~ "Survival (phi)",
+      str_detect(parameter, "psi") ~ "Exit (psi)",
+      str_detect(parameter, "p$") ~ "Detection (p)"
+    ),
+    distribution = "Posterior"
+  )
+
+# include prior for context
+prior_samples <- data.frame(
+  sigma_alpha_t_phi = rexp(n_draws, rate = 2),
+  sigma_alpha_yr_proj_phi = rexp(n_draws, rate = 2),
+  sigma_alpha_t_psi = rexp(n_draws, rate = 2),
+  sigma_alpha_yr_proj_t_p = rexp(n_draws, rate = 1)
+)
+
+sigma_long_prior <- prior_samples %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "parameter",
+    values_to = "value"
+  ) %>%
+  mutate(
+    param_label = case_when(
+      parameter == "sigma_alpha_t_phi" ~ "Time (phi)",
+      parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
+      parameter == "sigma_alpha_t_psi" ~ "Time (psi)",
+      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Time (p)"
+    ),
+    param_type = case_when(
+      str_detect(parameter, "phi") ~ "Survival (phi)",
+      str_detect(parameter, "psi") ~ "Exit (psi)",
+      str_detect(parameter, "p$") ~ "Detection (p)"
+    ),
+    distribution = "Prior"
+  )
+
+# Combine
+sigma_combined <- bind_rows(sigma_long_post, sigma_long_prior)
+
+ggplot(sigma_combined, aes(x = value, fill = distribution, color = distribution)) +
+  geom_density(alpha = 0.4, linewidth = 1) +
+  facet_wrap(~ param_label, scales = "free", ncol = 2) +
+  labs(
+    x = "Variance Parameter Value",
+    y = "Density",
+    fill = "Distribution",
+    color = "Distribution"
+  ) +
+  scale_fill_manual(values = c("Prior" = "gray50", "Posterior" = "#E69F00"),
+                    labels = c("Prior: Exp(2)", "Posterior")) +
+  scale_color_manual(values = c("Prior" = "gray30", "Posterior" = "#D55E00"),
+                     labels = c("Prior: Exp(2)", "Posterior")) +
+  ggsidekick::theme_sleek() +
+  theme(
+    strip.text = element_text(face = "bold", size = 11),
+    legend.position = "bottom"
+  )

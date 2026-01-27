@@ -11,35 +11,76 @@ library(cmdstanr)
 
 
 ## import biological data
-dat <- readRDS(
-  here::here("data", "msf_psl_clean.rds")
-) %>% 
-  mutate(
-    yday = lubridate::yday(date),
-    # convert F to C
-    sst = ifelse(
-      project == "msf",
-      (sst - 32) * 5 / 9,
-      sst
-    ),
-    # define new injury score (discuss with KZ and SJ)
-    new_inj = case_when(
-      eye_wound > 1 ~ 3,
-      natural_wound == 3 | hook_wound == 3 | fin_sev == 3 | fin_num > 5 ~ 2,
-      eye_wound == 1 | natural_wound == 2 | hook_wound == 2 | fin_sev == 2 ~ 1,
-      TRUE ~ 0
-    )
-  ) %>%
-  # remove 2025 releases for now (incomplete detections)
-  filter(
-    !year == "2025"
-  )
-
-dat %>% group_by(new_inj) %>% tally()
-
-
-bute_det <- readRDS(
+det_dat <- readRDS(
   here::here(
-    "data", "ubc", "psl_bute_dets.RDS"
+    "data", "detections_matrix.rds"
   )
+) %>% 
+  # for now exclude Bamfield and Bute due to missing detections
+  filter(
+    !project %in% c("cr-bam", "cr-bute")
+  ) %>% 
+  mutate(
+    year_project = paste(year, project, sep = "_") %>% 
+      as.factor(),
+    yday_z = scale(yday) %>%
+      as.numeric(),
+    fl_z = scale(fl) %>% 
+      as.numeric()
+  )
+
+
+det_dat %>% 
+  pivot_longer(
+    cols = starts_with("det_"), names_to = "interval", values_to = "obs",
+    names_prefix = "det_"
+    ) %>% 
+  mutate(
+    interval = factor(
+      interval,
+      levels = c("release", "day1", "day5", "day10", 
+                 "day15", "day20", "past_day20")
+    ),
+    obs = factor(
+      obs,
+      levels = c(0, 1, 2, -1),
+      labels = c("unobs", "obs", "first_exit", "exit"))
+  ) %>% 
+  ggplot(., aes(x = interval, fill = obs)) +
+  geom_bar(position = "fill") +
+  facet_wrap(~ project) +
+  scale_y_continuous(labels = scales::percent) +
+  theme_minimal()
+
+
+## model set up ----------------------------------------------------------------
+
+n_individuals <- length(unique(det_dat$fish))
+y <- det_dat %>% 
+  select(
+    starts_with("det_")
+  ) %>% 
+  as.matrix()
+n_occasions <- ncol(y)
+n_yr_proj <- length(unique(det_dat$year_project))
+yr_proj <- det_dat$year_project
+tag_date_z <- det_dat$yday_z
+fl_z <- det_dat$fl_z
+n_injury <- length(unique(det_dat$new_inj))
+injury <- det_dat$new_inj
+alpha_injury <- c(2, 3, 3) # data informed asymmetric prior but only weakly informative
+
+
+stan_data <- list(
+  nind = n_individuals,
+  n_occasions = n_occasions,
+  y = sim_data$y,
+  nyear = n_years,
+  year = individual_data$year,
+  nstock = n_stocks,
+  stock = individual_data$stock,
+  tag_date_z = individual_data$tag_date_z,
+  n_injury = length(unique(individual_data$injury)),
+  injury = individual_data$injury,
+  alpha_injury = c(2, 3, 3) # data informed asymmetric prior but only weakly informative
 )

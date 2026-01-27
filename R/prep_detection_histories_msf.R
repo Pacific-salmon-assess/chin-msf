@@ -116,6 +116,7 @@ dets_ubc1 <- readRDS(
     drop == "no"
   )
 
+
 # add release and recapture info to UBC detections
 rel_dum <- dat %>% 
   filter(
@@ -169,8 +170,8 @@ dets_dfo <- dets_dfo1 %>%
     by = "vemco_code") %>% 
   filter(
     !is.na(fish),
-    # remove detections of individual detected over multiple weeks on Beecher array
-    # (assumed tagging mortality)
+    # remove detections of individual detected over multiple weeks on Beecher
+    # array; TRUNCATED VERSION ADDED BACK IN BELOW 
     !(vemco_code == "62101_2024" & receiver != "release")
   ) %>% 
   select(
@@ -224,8 +225,12 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
 
 # check locations
 base_map <- readRDS(here::here("data", "base_map.RDS"))
-dd_locs <- full_dets %>%
-  select(latitude, longitude, region) %>%
+dd_locs <- det_dat1 %>%
+  filter(project == "cr-bam") %>% 
+  mutate(
+    rec = ifelse(receiver_sn == "caught", "capture", "acoustic")
+  ) %>% 
+  select(latitude, longitude, region, rec) %>%
   distinct() %>%
   filter(!is.na(latitude))
 
@@ -235,7 +240,7 @@ base_map +
     aes(x = longitude, y = latitude,
         color = region)
   ) +
-  # coord_sf(xlim = c(-123.8, -123.5), ylim = c(48.6, 49)) +
+  # coord_sf(xlim = c(-125.25, -124), ylim = c(50, 51)) +
   coord_sf(xlim = c(-128.5, -122), ylim = c(46, 51)) +
   ggsidekick::theme_sleek()
 
@@ -271,6 +276,7 @@ det_dat2 <- det_dat1 %>%
     ),
     time_bin = ifelse(receiver_sn == "release", 0, time_bin) + 1
   ) 
+
 
 # collapse to one observation per bin and individual
 det_dat3 <- det_dat2 %>%
@@ -331,5 +337,6 @@ saveRDS(
     "data", "detections_matrix.rds"
   )
 )
+
 
 

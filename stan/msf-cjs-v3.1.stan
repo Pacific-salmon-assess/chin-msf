@@ -1,5 +1,5 @@
 // Based on models originally developed in chin-survival repo
-// v3.2: Fixed alpha_t_p indexing (occasions 2+ only) and tuned priors
+// v3.1: Fixed alpha_t_p indexing (occasions 2+ only) and tuned priors
 
 // Note HMM required to model exits stochastically; as is undetected exits will bias survival
 // and exit rate downward if these are undetected; likely not an issue given time scales of interest 

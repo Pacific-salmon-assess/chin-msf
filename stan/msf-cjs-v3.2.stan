@@ -9,7 +9,8 @@
 // Latent states used implicitly (no HMM): 1 = alive in system, 2 = exited
 
 // Extends from 3.1 to include fork length covariate; stock/year RIs replaced
-// with project_year RI; detection probability switched to matrix (project_yr by stage) 
+// with project_year RI; detection probability switched to matrix (project_yr by stage) allowing
+// greater flexibility
 
 functions {
   int first_capture(array[] int y_i) {
@@ -70,7 +71,8 @@ parameters {
 
   // detection probability
   real alpha_p;
-  matrix[nyear, n_occ_minus_1] alpha_yr_p;      // Year_project/time intercepts for p
+  matrix[n_yr_proj, n_occ_minus_1] alpha_yr_proj_t_p_z;      // Year_project/time intercepts for p
+  real<lower=0> sigma_alpha_yr_proj_t_p;
 
   // exit probability
   real alpha_psi;
@@ -81,12 +83,13 @@ parameters {
 }
 
 transformed parameters {
-  vector[n_yr_proj]         alpha_yr_phi = alpha_yr_proj_phi_z * sigma_alpha_yr_proj_phi;
-  vector[n_occ_minus_1]     alpha_t_phi  = alpha_t_phi_z  * sigma_alpha_t_phi;
-  
-  vector[n_injury]          delta_inj = append_row(0, delta);
+  vector[n_yr_proj] alpha_yr_proj_phi = alpha_yr_proj_phi_z * sigma_alpha_yr_proj_phi;
+  vector[n_occ_minus_1] alpha_t_phi = alpha_t_phi_z * sigma_alpha_t_phi; 
+  vector[n_injury] delta_inj = append_row(0, delta);
 
-  vector[n_occ_minus_1]     alpha_t_psi  = alpha_t_psi_z  * sigma_alpha_t_psi;
+  matrix[n_yr_proj, n_occ_minus_1] alpha_yr_proj_t_p = alpha_yr_proj_t_p_z * sigma_alpha_yr_proj_t_p;
+
+  vector[n_occ_minus_1] alpha_t_psi = alpha_t_psi_z * sigma_alpha_t_psi;
 
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] phi;
   matrix<lower=0,upper=1>[nind, n_occ_minus_1] psi;
@@ -113,18 +116,15 @@ transformed parameters {
 
     p[i, 1] = 1;
 
-
-// GOT TO HERE
-
-
     for (t in 2:n_occasions) {
-      p[i, t] = inv_logit(alpha_p + alpha_t_p[t - 1] + alpha_yr_p[yr_proj[i]]);
+      p[i, t] = inv_logit(alpha_p + alpha_yr_proj_t_p[yr_proj[i], t - 1]);
     }
 
     for (t in first[i]:n_occ_minus_1) {
       phi[i, t] = inv_logit(alpha_phi + 
-                            alpha_yr_phi[yr_proj[i]] + alpha_t_phi[t] +
+                            alpha_yr_proj_phi[yr_proj[i]] + alpha_t_phi[t] +
                             beta_date_phi * tag_date_z[i] +
+                            beta_fl_phi * fl_z[i] +
                             beta_injury_phi * sum(delta_inj[1:injury[i]]));
 
       psi[i, t] = inv_logit(alpha_psi + alpha_t_psi[t] +
@@ -135,24 +135,23 @@ transformed parameters {
 }
 
 model {
-  // Priors
+  // survival priors
   alpha_phi ~ normal(1.5, 1);
-  to_vector(alpha_yr_phi_z) ~ normal(0, 1);
-  to_vector(alpha_stk_phi_z) ~ normal(0, 1);
+  to_vector(alpha_yr_proj_phi_z) ~ normal(0, 1);
   to_vector(alpha_t_phi_z) ~ normal(0, 1);
-  sigma_alpha_stk_phi ~ exponential(2);
   sigma_alpha_t_phi ~ exponential(2);
-  sigma_alpha_yr_phi ~ exponential(2);
+  sigma_alpha_yr_proj_phi ~ exponential(2);
   beta_date_phi ~ normal(0, 0.5);
+  beta_fl_phi ~ normal(0, 0.5);
   beta_injury_phi ~ normal(-0.5, 0.5);
   delta ~ dirichlet(alpha_injury);
 
+  // detection prob priors
   alpha_p ~ normal(0.5, 1.0);
-  to_vector(alpha_t_p_z) ~ normal(0, 1);
-  to_vector(alpha_yr_p_z) ~ normal(0, 1);
-  sigma_alpha_t_p ~ exponential(2);
-  sigma_alpha_yr_p ~ exponential(2);
+  to_vector(alpha_yr_proj_t_p_z) ~ normal(0, 1);
+  sigma_alpha_yr_proj_t_p ~ exponential(1);
 
+  // exit prob priors
   alpha_psi ~ normal(-2.5, 1.0);
   beta_date_psi ~ normal(0, 0.5);
   beta_t_psi ~ normal(1.0, 0.75);

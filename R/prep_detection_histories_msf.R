@@ -39,7 +39,16 @@ dat <- readRDS(
       eye_wound == 1 | natural_wound == 2 | hook_wound == 2 | fin_sev == 2 ~ 1,
       TRUE ~ 0
     ),
-    acoustic_year = paste(acoustic, year, sep = "_")
+    acoustic_year = paste(acoustic, year, sep = "_"),
+    stock_group = case_when(
+      stock_group %in% c(
+        "NorthBC", "Southern Mainland-Southern Fjords_FA_0.x"
+      ) ~ "SOMN",
+      stock %in% c("SNOHOMISH_RIVER", "NOOKSACK_RIVER", "SKAGIT_RIVER", 
+                   "SKYKOMISH_RIVER") ~ "N_Puget",
+      stock_group == "PugetSo" ~ "S_Puget",
+      TRUE ~ stock_group
+    )
   ) %>%
   # remove 2025 releases for now (incomplete detections)
   filter(
@@ -189,16 +198,7 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
     by = "fish") %>% 
   mutate(
     det = 1,
-    stock_group = case_when(
-      stock_group %in% c(
-        "NorthBC", "Southern Mainland-Southern Fjords_FA_0.x"
-        ) ~ "SOMN",
-      stock %in% c("SNOHOMISH_RIVER", "NOOKSACK_RIVER", "SKAGIT_RIVER", 
-                   "SKYKOMISH_RIVER") ~ "N_Puget",
-      stock_group == "PugetSo" ~ "S_Puget",
-      TRUE ~ stock_group
-    ),
-    region = case_when(
+     region = case_when(
       marine == "no" ~ "in_river",
       longitude < -125.5 & latitude < 50 ~ "wcvi",
       longitude < -125.5 & latitude > 50 ~ "qcs",

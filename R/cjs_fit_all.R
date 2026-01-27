@@ -8,6 +8,7 @@
 
 library(tidyverse)
 library(cmdstanr)
+library(posterior)
 
 
 ## import biological data
@@ -21,16 +22,32 @@ det_dat <- readRDS(
     !project %in% c("cr-bam", "cr-bute")
   ) %>% 
   mutate(
+    project = ifelse(project == "cr", "cr-di", project),
     year_project = paste(year, project, sep = "_") %>% 
       as.factor(),
     yday_z = scale(yday) %>%
       as.numeric(),
     fl_z = scale(fl) %>% 
-      as.numeric()
+      as.numeric(),
+    year_project_n = as.numeric(year_project),
+    fish_n = row_number(),
+    # define individuals with high probability of observing terminal detection
+    # (i.e. exit) based on stock, year and project
+    term_det = case_when(
+      project == "cr-bam" & stock_group == "wcvi" ~ 1,
+      stock_group == "fraser" ~ 1,
+      project == "msf" & stock_group == "S_Puget" ~ 1,
+      TRUE ~ 0
+    )
   )
 
+yp_key <- det_dat %>% 
+  select(year, project, year_project, yr_proj = year_project_n) %>% 
+  arrange(year, project) %>% 
+  distinct()
 
-det_dat %>% 
+
+det_dat_long <- det_dat %>% 
   pivot_longer(
     cols = starts_with("det_"), names_to = "interval", values_to = "obs",
     names_prefix = "det_"
@@ -41,46 +58,483 @@ det_dat %>%
       levels = c("release", "day1", "day5", "day10", 
                  "day15", "day20", "past_day20")
     ),
-    obs = factor(
-      obs,
-      levels = c(0, 1, 2, -1),
-      labels = c("unobs", "obs", "first_exit", "exit"))
-  ) %>% 
-  ggplot(., aes(x = interval, fill = obs)) +
+    # bin first exit and subsequent censoring as same
+    obs_new = ifelse(obs %in% c("2", "-1"), -1, obs),
+    obs_new = factor(
+      obs_new,
+      levels = c(0, 1, -1),
+      labels = c("unobs", "obs", "exit")),
+    interval_n = as.numeric(interval)
+  ) 
+
+ggplot(det_dat_long, aes(x = interval, fill = obs_new)) +
   geom_bar(position = "fill") +
   facet_wrap(~ project) +
   scale_y_continuous(labels = scales::percent) +
-  theme_minimal()
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    )
+  )
 
 
-## model set up ----------------------------------------------------------------
+## MODEL FIT -------------------------------------------------------------------
 
-n_individuals <- length(unique(det_dat$fish))
 y <- det_dat %>% 
   select(
     starts_with("det_")
   ) %>% 
   as.matrix()
-n_occasions <- ncol(y)
-n_yr_proj <- length(unique(det_dat$year_project))
-yr_proj <- det_dat$year_project
-tag_date_z <- det_dat$yday_z
-fl_z <- det_dat$fl_z
-n_injury <- length(unique(det_dat$new_inj))
-injury <- det_dat$new_inj
-alpha_injury <- c(2, 3, 3) # data informed asymmetric prior but only weakly informative
-
 
 stan_data <- list(
-  nind = n_individuals,
-  n_occasions = n_occasions,
-  y = sim_data$y,
-  nyear = n_years,
-  year = individual_data$year,
-  nstock = n_stocks,
-  stock = individual_data$stock,
-  tag_date_z = individual_data$tag_date_z,
-  n_injury = length(unique(individual_data$injury)),
-  injury = individual_data$injury,
+  nind = length(unique(det_dat$fish)),
+  y = y,
+  n_occasions = ncol(y),
+  n_yr_proj = length(unique(det_dat$year_project_n)),
+  yr_proj = det_dat$year_project_n,
+  tag_date_z = det_dat$yday_z,
+  fl_z = det_dat$fl_z,
+  n_injury = length(unique(det_dat$new_inj)),
+  injury = det_dat$new_inj + 1,
   alpha_injury = c(2, 3, 3) # data informed asymmetric prior but only weakly informative
 )
+
+model_file <- here::here("stan", "msf-cjs-v3.2.stan")
+
+mod <- cmdstan_model(model_file)
+
+fit <- mod$sample(
+  data = stan_data,
+  chains = 4,
+  parallel_chains = 4,
+  iter_warmup = 1000,
+  iter_sampling = 2000,
+  refresh = 250,
+  seed = 123
+)
+
+# check n_eff/rhat
+summary_all <- fit$summary()
+main_params <- c("alpha_phi", "alpha_t_phi_z", "sigma_alpha_t_phi",
+                  "sigma_alpha_yr_proj_phi", "alpha_yr_proj_phi_z",
+                  "beta_date_phi", "beta_fl_phi", "beta_injury_phi", "delta",
+                  "alpha_p", "alpha_yr_proj_t_p",
+                  "alpha_psi", "alpha_t_psi_z", "sigma_alpha_t_psi",
+                  "beta_date_psi", "beta_t_psi")
+
+diags <- fit$summary(
+  variables = main_params,  c("rhat", "ess_bulk", "ess_tail")
+  )
+diags %>% 
+  filter(rhat > 1.01)
+diags %>% 
+  filter(ess_bulk < 1000 | ess_tail < 1000)
+
+
+draws <- fit$draws(format = "draws_df")
+
+
+## POSTERIOR PREDICTIVE CHECK --------------------------------------------------
+
+
+# focus on detection rate (ie. 1 and 2 vs 0 in yrep, excluding -1)
+yrep_draws <- as_draws_df(fit$draws("y_rep"))
+
+yrep_long <- yrep_draws %>%
+  pivot_longer(
+    cols = starts_with("y_rep"),
+    names_to = c("fish", "occasion"),
+    names_pattern = "y_rep\\[(\\d+),(\\d+)\\]",
+    values_to = "y_rep"
+  ) %>%
+  mutate(
+    fish_n = as.integer(fish),
+    interval_n = as.integer(occasion)
+  ) %>% 
+  left_join(
+    det_dat_long %>% 
+      select(fish_n, interval_n, obs, project, year, year_project, 
+             yday_z, fl_z, new_inj), 
+    by = c("fish_n", "interval_n")
+  )
+
+# Calculate detection rate 
+ppc_pred <- yrep_long %>%
+  filter(y_rep != -1) %>%  # Exclude masked observations
+  group_by(.draw, year_project, interval_n) %>%
+  summarise(
+    # Detection = observed (y_rep == 1 or y_rep == 2)
+    det_rate = mean(y_rep >= 1),  # TRUE for 1 or 2, FALSE for 0
+    .groups = "drop"
+  ) %>%
+  group_by(year_project, interval_n) %>%
+  summarise(
+    med = median(det_rate),
+    lo = quantile(det_rate, 0.1),
+    hi = quantile(det_rate, 0.9),
+    .groups = "drop"
+  ) %>% 
+  filter(interval_n != 1)  # Use != instead of !interval_n == "1"
+
+# Calculate observed detection rate similarly
+obs_det <- det_dat_long %>%
+  filter(obs != -1) %>%  # Exclude masked
+  group_by(year_project, interval_n) %>%
+  summarise(
+    det_rate = mean(obs >= 1),  # Detection if obs == 1 or 2
+    .groups = "drop"
+  ) %>% 
+  filter(interval_n != 1)
+
+ggplot(ppc_pred, aes(x = as.factor(interval_n))) +
+  geom_pointrange(aes(y = med, ymin = lo, ymax = hi)) +
+  geom_point(
+    data = obs_det,
+    aes(y = det_rate),
+    color = "red",
+    size = 2,
+    alpha = 0.6
+  ) +
+  facet_wrap(~ year_project) +
+  labs(
+    y = "Detection Rate (P(detected | observable))",
+    x = "Interval"
+  ) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.2)) +
+  ggsidekick::theme_sleek()
+
+
+## as above but focus on different outcomes to determine where deviations occur
+ppc_outcomes <- yrep_long %>%
+  filter(y_rep != -1) %>%
+  group_by(.draw, year_project, interval_n) %>%
+  summarise(
+    det_in_system = mean(y_rep == 1),      # Detected in system
+    det_exit = mean(y_rep == 2),           # Observed exit
+    not_detected = mean(y_rep == 0),       # Not detected
+    any_detection = mean(y_rep >= 1),      # Any detection (1 or 2)
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(det_in_system, det_exit, not_detected, any_detection),
+    names_to = "outcome_type",
+    values_to = "rate"
+  ) %>%
+  group_by(year_project, interval_n, outcome_type) %>%
+  summarise(
+    med = median(rate),
+    lo = quantile(rate, 0.1),
+    hi = quantile(rate, 0.9),
+    .groups = "drop"
+  ) %>% 
+  filter(interval_n != 1)
+
+# Observed outcome rates
+obs_outcomes <- det_dat_long %>%
+  filter(obs != -1) %>%
+  group_by(year_project, interval_n) %>%
+  summarise(
+    det_in_system = mean(obs == 1),
+    det_exit = mean(obs == 2),
+    not_detected = mean(obs == 0),
+    any_detection = mean(obs >= 1),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = c(det_in_system, det_exit, not_detected, any_detection),
+    names_to = "outcome_type",
+    values_to = "rate"
+  ) %>% 
+  filter(interval_n != 1)
+
+ggplot(ppc_outcomes, aes(x = as.factor(interval_n))) +
+  geom_pointrange(aes(y = med, ymin = lo, ymax = hi)) +
+  geom_point(
+    data = obs_outcomes,
+    aes(y = rate),
+    color = "red",
+    size = 2,
+    alpha = 0.6
+  ) +
+  facet_grid(outcome_type ~ year_project, 
+             labeller = labeller(outcome_type = c(
+               "any_detection" = "Any Detection",
+               "det_in_system" = "Detected in System",
+               "det_exit" = "Exit Observed",
+               "not_detected" = "Not Detected"
+             ))) +
+  labs(
+    y = "Rate",
+    x = "Interval"
+  ) +
+  scale_y_continuous(limits = c(0, 1)) +
+  ggsidekick::theme_sleek()
+
+
+## DETECTION PROB POSTERIOR ----------------------------------------------------
+
+draws_p <- fit$draws(variables = c("alpha_p", "alpha_yr_proj_t_p"), 
+                     format = "draws_matrix")
+
+
+alpha_p_draws <- as.vector(draws_p[, "alpha_p"])
+n_yr_proj <- stan_data$n_yr_proj
+n_occ_minus_1 <- stan_data$n_occasions - 1
+
+# Create matrix to store results
+p_calcs <- array(NA, dim = c(nrow(draws_p), n_yr_proj, n_occ_minus_1))
+
+for (j in 1:n_yr_proj) {
+  for (t in 1:n_occ_minus_1) {
+    col_name <- paste0("alpha_yr_proj_t_p[", j, ",", t, "]")
+    logit_p <- alpha_p_draws + draws_p[, col_name]
+    p_calcs[, j, t] <- plogis(logit_p)
+  }
+}
+
+p_summary <- expand.grid(
+  yr_proj = 1:n_yr_proj,
+  occasion = 2:(n_occ_minus_1 + 1)  # Occasions 2-7
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA
+  ) %>% 
+  left_join(., yp_key, by = "yr_proj")
+
+for (i in 1:nrow(p_summary)) {
+  j <- p_summary$yr_proj[i]
+  t <- p_summary$occasion[i] - 1  # Convert back to index
+  
+  p_summary$median[i] <- median(p_calcs[, j, t])
+  p_summary$lower_90[i] <- quantile(p_calcs[, j, t], 0.05)
+  p_summary$upper_90[i] <- quantile(p_calcs[, j, t], 0.95)
+}
+
+
+ggplot(p_summary, aes(x = occasion, y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_point(aes(fill = project), shape = 21) +
+  facet_wrap(~year_project) +
+  labs(
+    x = "Detection Occasion",
+    y = "Detection Probability",
+  ) +
+  scale_y_continuous(limits = c(0, 1)) +
+  ggsidekick::theme_sleek()
+
+
+## SURVIVAL PROB POSTERIOR -----------------------------------------------------
+
+## stage specific average probs 
+draws_phi <- fit$draws(variables = c("alpha_phi", "alpha_t_phi"), 
+                     format = "draws_matrix")
+
+
+alpha_phi_draws <- as.vector(draws_phi[, "alpha_phi"])
+n_occ_minus_1 <- stan_data$n_occasions - 1
+
+phi_calcs <- matrix(NA, nrow = nrow(draws_phi), ncol = n_occ_minus_1)
+for (t in 1:n_occ_minus_1) {
+  col_name <- paste0("alpha_t_phi[", t, "]")
+  logit_phi <- alpha_phi_draws + draws_phi[, col_name]
+  phi_calcs[, t] <- plogis(logit_phi)
+}
+
+phi_summary <- expand.grid(
+  occasion = 2:(n_occ_minus_1 + 1)  # Occasions 2-7
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA
+  ) 
+
+for (i in 1:nrow(phi_summary)) {
+  t <- phi_summary$occasion[i] - 1  # Convert back to index
+  
+  phi_summary$median[i] <- median(phi_calcs[, t])
+  phi_summary$lower_90[i] <- quantile(phi_calcs[, t], 0.05)
+  phi_summary$upper_90[i] <- quantile(phi_calcs[, t], 0.95)
+}
+
+ggplot(phi_summary, aes(x = occasion, y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_point() +
+  labs(
+    x = "Detection Occasion",
+    y = "Survival Probability",
+  ) +
+  scale_y_continuous(limits = c(0.9, 1)) +
+  ggsidekick::theme_sleek()
+
+
+# cumulative survival (ignore last stage due to confounding)
+n_draws <- nrow(phi_calcs)
+cum_surv_calcs <- matrix(1, nrow = n_draws, ncol = n_occ_minus_1 + 1)
+
+for (draw in 1:n_draws) {
+  # Cumulative product of interval survivals
+  cum_surv_calcs[draw, 2:(n_occ_minus_1 + 1)] <- cumprod(phi_calcs[draw, ])
+}
+
+cum_surv_calcs <- cbind(
+  rep(1, n_draws),  # Occasion 1: all alive
+  t(apply(phi_calcs, 1, cumprod))  # Cumulative product for each draw
+)
+
+
+interval_days <- c(0, 1, 4, 5, 5, 5)  # Days at each occasion
+days_elapsed <- cumsum(interval_days)     # Cumulative days: 0, 1, 6, 11, 16, 21, 26
+
+cum_surv_summary <- data.frame(
+  occasion = 1:(n_occ_minus_1 + 1),
+  median = apply(cum_surv_calcs, 2, median),
+  lower_90 = apply(cum_surv_calcs, 2, quantile, probs = 0.05),
+  upper_90 = apply(cum_surv_calcs, 2, quantile, probs = 0.95)
+) %>% 
+  filter(
+    !occasion == "7"
+  ) %>% 
+  mutate(
+    day = days_elapsed
+  )
+
+ggplot(cum_surv_summary, aes(x = day, y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_point(size = 3) +
+  labs(
+    x = "Days Since Tagging",
+    y = "Cumulative Survival Probability"
+  ) +
+  scale_y_continuous(limits = c(0.8, 1)) +
+  ggsidekick::theme_sleek()
+
+
+## project year random effects
+draws_phi_yp <- fit$draws(variables = c("alpha_phi", "alpha_yr_proj_phi"), 
+                       format = "draws_matrix")
+
+
+alpha_phi_draws <- as.vector(draws_phi_yp[, "alpha_phi"])
+n_yr_proj <- stan_data$n_yr_proj
+
+phi_calcs_yp <- matrix(NA, nrow = nrow(draws_phi_yp), ncol = n_yr_proj)
+for (i in 1:n_yr_proj) {
+  col_name <- paste0("alpha_yr_proj_phi[", i, "]")
+  logit_phi <- draws_phi_yp[, col_name] + alpha_phi_draws 
+  phi_calcs_yp[, i] <- plogis(logit_phi)
+}
+
+phi_summary_yp <- data.frame(
+  yr_proj = 1:n_yr_proj
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA
+  ) %>% 
+  left_join(., yp_key, by = "yr_proj")
+
+for (i in 1:nrow(phi_summary_yp)) {
+  phi_summary_yp$median[i] <- median(phi_calcs_yp[, i])
+  phi_summary_yp$lower_90[i] <- quantile(phi_calcs_yp[, i], 0.05)
+  phi_summary_yp$upper_90[i] <- quantile(phi_calcs_yp[, i], 0.95)
+}
+
+ggplot(phi_summary_yp, aes(x = as.factor(year), y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_point() +
+  labs(
+    x = "Year",
+    y = "Survival Probability",
+  ) +
+  facet_wrap(~project, scales = "free_x") +
+  ggsidekick::theme_sleek()
+
+
+## size effects 
+draws_phi_fl <- fit$draws(variables = c("alpha_phi", "beta_fl_phi"), 
+                       format = "draws_matrix")
+
+alpha_phi_draws <- as.vector(draws_phi_fl[, "alpha_phi"])
+beta_fl_draws <- as.vector(draws_phi_fl[ , "beta_fl_phi"])
+new_fl_seq <- seq(-2.3, 2.4, length = 100)
+
+phi_calcs_fl <- matrix(NA, nrow = nrow(draws_phi_fl), ncol = length(new_fl_seq))
+for (i in seq_along(new_fl_seq)) {
+  logit_phi <- alpha_phi_draws + beta_fl_draws * new_fl_seq[i]
+  phi_calcs_fl[, i] <- plogis(logit_phi)
+}
+
+phi_summary_fl <- data.frame(
+  fl_z = new_fl_seq
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA,
+    fl = (fl_z * sd(det_dat$fl)) + mean(det_dat$fl)
+  ) 
+
+for (i in 1:nrow(phi_summary_fl)) {
+  phi_summary_fl$median[i] <- median(phi_calcs_fl[, i])
+  phi_summary_fl$lower_90[i] <- quantile(phi_calcs_fl[, i], 0.05)
+  phi_summary_fl$upper_90[i] <- quantile(phi_calcs_fl[, i], 0.95)
+}
+
+ggplot(phi_summary_fl, aes(x = fl, y = median)) +
+  geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
+  geom_line() +
+  labs(
+    x = "Fork Length",
+    y = "Survival Probability",
+  ) +
+  scale_y_continuous(limits = c(0.75, 1)) +
+  ggsidekick::theme_sleek()
+
+
+## date effects 
+draws_phi_day <- fit$draws(variables = c("alpha_phi", "beta_date_phi"), 
+                          format = "draws_matrix")
+
+alpha_phi_draws <- as.vector(draws_phi_day[, "alpha_phi"])
+beta_day_draws <- as.vector(draws_phi_day[ , "beta_date_phi"])
+new_day_seq <- seq(-2.3, 3.05, length = 100)
+
+phi_calcs_day <- matrix(
+  NA, nrow = nrow(draws_phi_day), ncol = length(new_day_seq)
+  )
+for (i in seq_along(new_day_seq)) {
+  logit_phi <- alpha_phi_draws + beta_day_draws * new_day_seq[i]
+  phi_calcs_day[, i] <- plogis(logit_phi)
+}
+
+phi_summary_day <- data.frame(
+  day_z = new_day_seq
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA,
+    yday = (day_z * sd(det_dat$yday)) + mean(det_dat$yday)
+  ) 
+
+for (i in 1:nrow(phi_summary_day)) {
+  phi_summary_day$median[i] <- median(phi_calcs_day[, i])
+  phi_summary_day$lower_90[i] <- quantile(phi_calcs_day[, i], 0.05)
+  phi_summary_day$upper_90[i] <- quantile(phi_calcs_day[, i], 0.95)
+}
+
+ggplot(phi_summary_day, aes(x = yday, y = median)) +
+  geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
+  geom_line() +
+  labs(
+    x = "Tagging Day",
+    y = "Survival Probability",
+  ) +
+  scale_y_continuous(limits = c(0.65, 1)) +
+  ggsidekick::theme_sleek()

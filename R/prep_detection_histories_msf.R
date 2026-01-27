@@ -270,7 +270,7 @@ det_dat2 <- det_dat1 %>%
       ),
     time_bin = cut(
       time_since_tag,
-      breaks = c(0, 1, 5, 10, 15, 20, Inf),
+      breaks = c(0, 1, 5, 10, 15, 20, 25, Inf),
       right = TRUE,
       labels = FALSE
     ),
@@ -310,7 +310,8 @@ for (i in 1:nrow(det_mat)) {
 }
 colnames(det_mat) <- paste(
   "det_", 
-  c("release", "day1", "day5", "day10", "day15", "day20", "past_day20"),
+  c("release", "day1", "day5", "day10", "day15", "day20", "day25", 
+    "past_day25"),
   sep = ""
   )
 

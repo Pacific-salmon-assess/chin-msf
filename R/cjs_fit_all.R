@@ -17,9 +17,9 @@ det_dat <- readRDS(
     "data", "detections_matrix.rds"
   )
 ) %>% 
-  # for now exclude Bamfield and Bute due to missing detections
+  # for now exclude Bamfield due to missing detections
   filter(
-    !project %in% c("cr-bam", "cr-bute")
+    !project %in% c("cr-bam")
   ) %>% 
   mutate(
     project = ifelse(project == "cr", "cr-di", project),
@@ -30,15 +30,15 @@ det_dat <- readRDS(
     fl_z = scale(fl) %>% 
       as.numeric(),
     year_project_n = as.numeric(year_project),
-    fish_n = row_number()#,
+    fish_n = row_number(),
     # define individuals with high probability of observing terminal detection
     # (i.e. exit) based on stock, year and project
-    # term_det = case_when(
-    #   project == "cr-bam" & stock_group == "wcvi" ~ 1,
-    #   stock_group == "fraser" ~ 1,
-    #   project == "msf" & stock_group == "S_Puget" ~ 1,
-    #   TRUE ~ 0
-    # )
+    sg_terminal = case_when(
+      project == "cr-bam" & stock_group == "WCVI" ~ 1,
+      stock_group %in% c("Fraser", "S_Puget") ~ 1,
+      project == "msf" & stock_group %in% c("Col") ~ 1,
+      TRUE ~ 0
+    )
   )
 
 det_dat %>% 
@@ -102,10 +102,11 @@ stan_data <- list(
   fl_z = det_dat$fl_z,
   n_injury = length(unique(det_dat$new_inj)),
   injury = det_dat$new_inj + 1,
-  alpha_injury = c(2, 3, 3) # data informed asymmetric prior but only weakly informative
+  alpha_injury = c(2, 3, 3), # data informed asymmetric prior but only weakly informative
+  sg_terminal = det_dat$sg_terminal + 1
 )
 
-model_file <- here::here("stan", "msf-cjs-v3.2.stan")
+model_file <- here::here("stan", "msf-cjs-v3.4.stan")
 
 mod <- cmdstan_model(model_file)
 
@@ -118,6 +119,14 @@ fit <- mod$sample(
   refresh = 250,
   seed = 123
 )
+saveRDS(
+  fit,
+  here::here("data", "model_fits", "fit_v3.4.rds")
+)
+fit <- readRDS(
+  here::here("data", "model_fits", "fit_v3.4.rds")
+)
+
 
 # check n_eff/rhat
 summary_all <- fit$summary()
@@ -126,7 +135,7 @@ main_params <- c("alpha_phi", "alpha_t_phi_z", "sigma_alpha_t_phi",
                   "beta_date_phi", "beta_fl_phi", "beta_injury_phi", "delta",
                   "alpha_p", "alpha_yr_proj_t_p",
                   "alpha_psi", "alpha_t_psi_z", "sigma_alpha_t_psi",
-                  "beta_date_psi", "beta_t_psi")
+                  "beta_date_psi", "beta_t_psi", "beta_sg_terminal_psi")
 
 diags <- fit$summary(
   variables = main_params,  c("rhat", "ess_bulk", "ess_tail")
@@ -135,11 +144,6 @@ diags %>%
   filter(rhat > 1.01)
 diags %>% 
   filter(ess_bulk < 1000 | ess_tail < 1000)
-
-
-draws <- fit$draws(format = "draws_df")
-
-hist(boot::inv.logit(rnorm(1000, -2.5, 1) + rnorm(1000, 0.25, 0.5)))
 
 
 ## POSTERIOR PREDICTIVE CHECK --------------------------------------------------
@@ -166,50 +170,50 @@ yrep_long <- yrep_draws %>%
     by = c("fish_n", "interval_n")
   )
 
-# Calculate detection rate 
-ppc_pred <- yrep_long %>%
-  filter(y_rep != -1) %>%  # Exclude masked observations
-  group_by(.draw, year_project, interval_n) %>%
-  summarise(
-    # Detection = observed (y_rep == 1 or y_rep == 2)
-    det_rate = mean(y_rep >= 1),  # TRUE for 1 or 2, FALSE for 0
-    .groups = "drop"
-  ) %>%
-  group_by(year_project, interval_n) %>%
-  summarise(
-    med = median(det_rate),
-    lo = quantile(det_rate, 0.1),
-    hi = quantile(det_rate, 0.9),
-    .groups = "drop"
-  ) %>% 
-  filter(interval_n != 1)  # Use != instead of !interval_n == "1"
-
-# Calculate observed detection rate similarly
-obs_det <- det_dat_long %>%
-  filter(obs != -1) %>%  # Exclude masked
-  group_by(year_project, interval_n) %>%
-  summarise(
-    det_rate = mean(obs >= 1),  # Detection if obs == 1 or 2
-    .groups = "drop"
-  ) %>% 
-  filter(interval_n != 1)
-
-ggplot(ppc_pred, aes(x = as.factor(interval_n))) +
-  geom_pointrange(aes(y = med, ymin = lo, ymax = hi)) +
-  geom_point(
-    data = obs_det,
-    aes(y = det_rate),
-    color = "red",
-    size = 2,
-    alpha = 0.6
-  ) +
-  facet_wrap(~ year_project) +
-  labs(
-    y = "Detection Rate (P(detected | observable))",
-    x = "Interval"
-  ) +
-  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.2)) +
-  ggsidekick::theme_sleek()
+# # Calculate detection rate
+# ppc_pred <- yrep_long %>%
+#   filter(y_rep != -1) %>%  # Exclude masked observations
+#   group_by(.draw, year_project, interval_n) %>%
+#   summarise(
+#     # Detection = observed (y_rep == 1 or y_rep == 2)
+#     det_rate = mean(y_rep >= 1),  # TRUE for 1 or 2, FALSE for 0
+#     .groups = "drop"
+#   ) %>%
+#   group_by(year_project, interval_n) %>%
+#   summarise(
+#     med = median(det_rate),
+#     lo = quantile(det_rate, 0.1),
+#     hi = quantile(det_rate, 0.9),
+#     .groups = "drop"
+#   ) %>%
+#   filter(interval_n != 1)  # Use != instead of !interval_n == "1"
+# 
+# # Calculate observed detection rate similarly
+# obs_det <- det_dat_long %>%
+#   filter(obs != -1) %>%  # Exclude masked
+#   group_by(year_project, interval_n) %>%
+#   summarise(
+#     det_rate = mean(obs >= 1),  # Detection if obs == 1 or 2
+#     .groups = "drop"
+#   ) %>%
+#   filter(interval_n != 1)
+# 
+# ggplot(ppc_pred, aes(x = as.factor(interval_n))) +
+#   geom_pointrange(aes(y = med, ymin = lo, ymax = hi)) +
+#   geom_point(
+#     data = obs_det,
+#     aes(y = det_rate),
+#     color = "red",
+#     size = 2,
+#     alpha = 0.6
+#   ) +
+#   facet_wrap(~ year_project) +
+#   labs(
+#     y = "Detection Rate (P(detected | observable))",
+#     x = "Interval"
+#   ) +
+#   scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.2)) +
+#   ggsidekick::theme_sleek()
 
 
 ## as above but focus on different outcomes to determine where deviations occur
@@ -255,13 +259,12 @@ obs_outcomes <- det_dat_long %>%
   ) %>% 
   filter(interval_n != 1)
 
-ggplot(ppc_outcomes, aes(x = as.factor(interval_n))) +
+ppc_out <- ggplot(ppc_outcomes, aes(x = as.factor(interval_n))) +
   geom_pointrange(aes(y = med, ymin = lo, ymax = hi)) +
   geom_point(
     data = obs_outcomes,
     aes(y = rate),
     color = "red",
-    size = 2,
     alpha = 0.6
   ) +
   facet_grid(outcome_type ~ year_project, 
@@ -277,6 +280,12 @@ ggplot(ppc_outcomes, aes(x = as.factor(interval_n))) +
   ) +
   scale_y_continuous(limits = c(0, 1)) +
   ggsidekick::theme_sleek()
+
+
+png(here::here("figs", "cjs_3.4", "ppc_out.png"), 
+    height = 5, width = 7.5, res = 250, units = "in")
+ppc_out
+dev.off()
 
 
 ## DETECTION PROB POSTERIOR ----------------------------------------------------
@@ -640,18 +649,19 @@ ggplot(cum_delta_summary, aes(x = injury_level, y = median)) +
 ## EXIT PROBABILITY ------------------------------------------------------------
 
 # how does exit probability vary among events
-draws_psi <- fit$draws(variables = c("alpha_psi", "beta_t_psi", "alpha_t_psi"), 
+draws_psi <- fit$draws(variables = c("alpha_psi", #"beta_t_psi",
+                                     "alpha_t_psi"), 
                        format = "draws_matrix")
 
 alpha_psi_draws <- as.vector(draws_psi[, "alpha_psi"])
-beta_t_psi_draws <- as.vector(draws_psi[, "beta_t_psi"])
+# beta_t_psi_draws <- as.vector(draws_psi[, "beta_t_psi"])
 
 # Extract time-specific random effects
 n_occ_minus_1 <- stan_data$n_occasions - 1
 alpha_t_psi_draws <- draws_psi[, grepl("alpha_t_psi\\[", colnames(draws_psi))]
 
 # Calculate t_index (centered time index from transformed data)
-t_index <- 1:n_occ_minus_1 - (n_occ_minus_1 + 1) / 2.0
+# t_index <- 1:n_occ_minus_1 - (n_occ_minus_1 + 1) / 2.0
 
 # Calculate exit probability for each time period
 n_draws <- nrow(draws_psi)
@@ -659,8 +669,8 @@ psi_calcs <- matrix(NA, nrow = n_draws, ncol = n_occ_minus_1)
 
 for (t in 1:n_occ_minus_1) {
   logit_psi <- alpha_psi_draws + 
-    # alpha_t_psi_draws[, t] +
-    beta_t_psi_draws * t_index[t]
+    alpha_t_psi_draws[, t] #+
+    # beta_t_psi_draws * t_index[t]
   psi_calcs[, t] <- plogis(logit_psi)
 }
 
@@ -681,13 +691,50 @@ for (i in 1:n_occ_minus_1) {
   psi_summary$upper_90[i] <- quantile(psi_calcs[, i], 0.95)
 }
 
-ggplot(psi_summary, aes(x = occasion, y = median)) +
+psi_t <- ggplot(psi_summary, aes(x = occasion, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
   labs(
     x = "Detection Occasion",
     y = "Exit Probability"
     ) +
+  ggsidekick::theme_sleek()
+
+
+## stock group effects
+# how does exit probability vary among events
+draws_psi_sg <- fit$draws(variables = c("alpha_psi", "beta_sg_terminal_psi"), 
+                       format = "draws_matrix")
+
+alpha_psi_draws <- as.vector(draws_psi_sg[, "alpha_psi"])
+beta_sg_psi_draws <- as.vector(draws_psi_sg[, "beta_sg_terminal_psi"])
+
+psi_calcs_sg <- matrix(NA, nrow = n_draws, ncol = 2)
+psi_calcs_sg[, 1] <- plogis(alpha_psi_draws)
+psi_calcs_sg[, 2] <- plogis(alpha_psi_draws + beta_sg_psi_draws)
+
+psi_summary_sg <- data.frame(
+  sg_terminal_det = c("low", "high") 
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA
+  )
+
+for (i in 1:2) {
+  psi_summary_sg$median[i] <- median(psi_calcs_sg[, i])
+  psi_summary_sg$lower_90[i] <- quantile(psi_calcs_sg[, i], 0.05)
+  psi_summary_sg$upper_90[i] <- quantile(psi_calcs_sg[, i], 0.95)
+}
+
+psi_sg_beta <- ggplot(psi_summary_sg, aes(x = sg_terminal_det, y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_point() +
+  labs(
+    x = "Detection Occasion",
+    y = "Stock Group Terminal Detection Probability"
+  ) +
   ggsidekick::theme_sleek()
 
 
@@ -733,6 +780,58 @@ ggplot(psi_summary_day, aes(x = yday, y = median)) +
   ggsidekick::theme_sleek()
 
 
+## project year random effects
+draws_psi_yp <- fit$draws(variables = c("alpha_psi", "alpha_yr_proj_psi"), 
+                          format = "draws_matrix")
+
+alpha_psi_draws <- as.vector(draws_psi_yp[, "alpha_psi"])
+n_yr_proj <- stan_data$n_yr_proj
+
+psi_calcs_yp <- matrix(NA, nrow = nrow(draws_psi_yp), ncol = n_yr_proj)
+for (i in 1:n_yr_proj) {
+  col_name <- paste0("alpha_yr_proj_psi[", i, "]")
+  logit_psi <- draws_psi_yp[, col_name] + alpha_psi_draws
+  psi_calcs_yp[, i] <- plogis(logit_psi)
+  # psi_calcs_yp[, i] <- draws_psi_yp[, col_name]
+}
+
+psi_summary_yp <- data.frame(
+  yr_proj = 1:n_yr_proj
+) %>%
+  mutate(
+    median = NA,
+    lower_90 = NA,
+    upper_90 = NA
+  ) %>% 
+  left_join(., yp_key, by = "yr_proj")
+
+for (i in 1:nrow(psi_summary_yp)) {
+  psi_summary_yp$median[i] <- median(psi_calcs_yp[, i])
+  psi_summary_yp$lower_90[i] <- quantile(psi_calcs_yp[, i], 0.05)
+  psi_summary_yp$upper_90[i] <- quantile(psi_calcs_yp[, i], 0.95)
+}
+
+ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_point() +
+  labs(
+    x = "Year",
+    y = "Exit Probability",
+  ) +
+  facet_wrap(~project, scales = "free_x") +
+  ggsidekick::theme_sleek()
+
+
+png(here::here("figs", "cjs_3.4", "psi_t.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+psi_t
+dev.off()
+
+png(here::here("figs", "cjs_3.4", "psi_sg_beta.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+psi_sg_beta
+dev.off()
+
 
 # AMONG GROUP VARIABILITY ------------------------------------------------------
 
@@ -769,10 +868,10 @@ sigma_long_post <- sigma_draws %>%
 
 # include prior for context
 prior_samples <- data.frame(
-  sigma_alpha_t_phi = rexp(n_draws, rate = 2),
-  sigma_alpha_yr_proj_phi = rexp(n_draws, rate = 2),
-  sigma_alpha_t_psi = rexp(n_draws, rate = 2),
-  sigma_alpha_yr_proj_t_p = rexp(n_draws, rate = 1)
+  sigma_alpha_t_phi = rexp(nrow(sigma_draws), rate = 2),
+  sigma_alpha_yr_proj_phi = rexp(nrow(sigma_draws), rate = 2),
+  sigma_alpha_t_psi = rexp(nrow(sigma_draws), rate = 2),
+  sigma_alpha_yr_proj_t_p = rexp(nrow(sigma_draws), rate = 1)
 )
 
 sigma_long_prior <- prior_samples %>%
@@ -801,7 +900,7 @@ sigma_combined <- bind_rows(sigma_long_post, sigma_long_prior)
 
 ggplot(sigma_combined, aes(x = value, fill = distribution, color = distribution)) +
   geom_density(alpha = 0.4, linewidth = 1) +
-  facet_wrap(~ param_label, scales = "free", ncol = 2) +
+  facet_wrap(~ param_label, ncol = 2) +
   labs(
     x = "Variance Parameter Value",
     y = "Density",

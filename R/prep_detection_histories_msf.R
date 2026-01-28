@@ -7,17 +7,6 @@ library(tidyverse)
 
 
 # Import all fish tagdata
-# chin <- readRDS(here::here("data", "cleanTagData_GSI.RDS")) %>%
-#   rename(vemco_code = acoustic_year,
-#          agg = agg_name) %>%
-#   filter(!is.na(vemco_code),
-#          charter == "msf") %>%
-#   mutate(
-#     # move Capilano fish to ECVI since not detected at Mission
-#     agg = ifelse(grepl("CAPILANO", stock), "ECVI", agg),
-#     stock_group = ifelse(grepl("Fraser", agg), "Fraser", agg)
-#   )
-
 dat <- readRDS(
   here::here("data", "msf_psl_clean.rds")
 ) %>% 
@@ -59,8 +48,6 @@ dat <- readRDS(
 dat %>% group_by(new_inj) %>% tally()
 
 
-
-
 ## DETECTIONS DATA -------------------------------------------------------------
 
 
@@ -93,7 +80,9 @@ dets_ubc1 <- readRDS(
   # id and remove
   group_by(acoustic, receiver_sn, date = datecollected, longitude, latitude) %>%
   mutate(new_id = row_number()) %>% 
-  filter(new_id == 1) %>% 
+  filter(new_id == 1,
+         # remove here and add in subsequently 
+         !receiver == "release") %>% 
   ungroup() %>% 
   left_join(
     ., 
@@ -202,6 +191,9 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
       marine == "no" ~ "in_river",
       longitude < -125.5 & latitude < 50 ~ "wcvi",
       longitude < -125.5 & latitude > 50 ~ "qcs",
+      # define southgate and homathko as in_river
+      latitude > 50.81 & latitude < 51 & longitude > -125 & longitude < -124.4 ~
+        "in_river",
       longitude < -124 & latitude > 49.3 ~ "nsog",
       longitude > -123.5 & longitude < -122.75 & 
         latitude > 48 ~ "ssog",
@@ -213,7 +205,8 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
       longitude > -123.2 & latitude <= 48.14 & 
         latitude > 46.9 ~ "puget",
       longitude < -124.17 & latitude > 46.9 ~ "nwwa",
-      longitude > -124.02 & latitude < 46.3 ~ "columbia",
+      # define columbia estuary as in_river
+      longitude > -124.02 & latitude < 46.3 ~ "in_river",
       latitude < 47 ~ "swwa_or",
     ),
     terminal = case_when(
@@ -226,11 +219,11 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
 # check locations
 base_map <- readRDS(here::here("data", "base_map.RDS"))
 dd_locs <- det_dat1 %>%
-  filter(project == "cr-bam") %>% 
   mutate(
     rec = ifelse(receiver_sn == "caught", "capture", "acoustic")
   ) %>% 
-  select(latitude, longitude, region, rec) %>%
+  select(latitude, longitude, region, rec
+         ) %>%
   distinct() %>%
   filter(!is.na(latitude))
 
@@ -238,9 +231,10 @@ base_map +
   geom_point(
     data = dd_locs,
     aes(x = longitude, y = latitude,
-        color = region)
+        color = region
+        )
   ) +
-  # coord_sf(xlim = c(-125.25, -124), ylim = c(50, 51)) +
+  coord_sf(xlim = c(-125.25, -124), ylim = c(50, 51)) +
   coord_sf(xlim = c(-128.5, -122), ylim = c(46, 51)) +
   ggsidekick::theme_sleek()
 
@@ -338,6 +332,5 @@ saveRDS(
     "data", "detections_matrix.rds"
   )
 )
-
 
 

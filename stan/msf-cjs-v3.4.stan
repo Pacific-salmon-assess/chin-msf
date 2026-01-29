@@ -1,5 +1,5 @@
 // Based on models originally developed in chin-survival repo
-// v3.2: Fixed alpha_t_p indexing (occasions 2+ only) and tuned priors
+// v3.4: Fixed alpha_t_p indexing (occasions 2+ only) and tuned priors
 
 // Note HMM required to model exits stochastically; as is undetected exits will bias survival
 // and exit rate downward if these are undetected; likely not an issue given time scales of interest 
@@ -167,7 +167,7 @@ model {
   to_vector(alpha_t_psi_z) ~ normal(0, 1);
   sigma_alpha_t_psi ~ exponential(1);
   to_vector(alpha_yr_proj_psi_z) ~ normal(0, 1);
-  sigma_alpha_yr_proj_psi ~ exponential(2);
+  sigma_alpha_yr_proj_psi ~ exponential(1);
 
   // Likelihood with proper marginalization
   for (i in 1:nind) {

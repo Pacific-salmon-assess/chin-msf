@@ -62,16 +62,10 @@ det_dat_long <- det_dat %>%
       levels = c("release", "day1", "day5", "day10", 
                  "day15", "day20", "day25", "past_day25")
     ),
-    # bin first exit and subsequent censoring as same
-    obs_new = ifelse(obs %in% c("2", "-1"), -1, obs),
-    obs_new = factor(
-      obs_new,
-      levels = c(0, 1, -1),
-      labels = c("unobs", "obs", "exit")),
     interval_n = as.numeric(interval)
   ) 
 
-ggplot(det_dat_long, aes(x = interval, fill = obs_new)) +
+ggplot(det_dat_long, aes(x = interval, fill = as.factor(obs))) +
   geom_bar(position = "fill") +
   facet_wrap(~ project) +
   scale_y_continuous(labels = scales::percent) +
@@ -114,9 +108,8 @@ fit <- mod$sample(
   data = stan_data,
   chains = 4,
   parallel_chains = 4,
-  iter_warmup = 1000,
-  iter_sampling = 2000,
-  refresh = 250,
+  iter_warmup = 750,
+  iter_sampling = 1000,
   seed = 123
 )
 saveRDS(
@@ -330,7 +323,7 @@ for (i in 1:nrow(p_summary)) {
 }
 
 
-ggplot(p_summary, aes(x = occasion, y = median)) +
+p_t <- ggplot(p_summary, aes(x = occasion, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point(aes(fill = project), shape = 21) +
   facet_wrap(~year_project) +
@@ -340,6 +333,11 @@ ggplot(p_summary, aes(x = occasion, y = median)) +
   ) +
   scale_y_continuous(limits = c(0, 1)) +
   ggsidekick::theme_sleek()
+
+png(here::here("figs", "cjs_3.4", "p_t.png"), 
+    height = 6, width = 7.5, res = 250, units = "in")
+p_t
+dev.off()
 
 
 ## SURVIVAL PROB POSTERIOR -----------------------------------------------------
@@ -376,7 +374,7 @@ for (i in 1:nrow(phi_summary)) {
   phi_summary$upper_90[i] <- quantile(phi_calcs[, t], 0.95)
 }
 
-ggplot(phi_summary, aes(x = occasion, y = median)) +
+phi_t <- ggplot(phi_summary, aes(x = occasion, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
   labs(
@@ -384,6 +382,11 @@ ggplot(phi_summary, aes(x = occasion, y = median)) +
     y = "Survival Probability",
   ) +
   ggsidekick::theme_sleek()
+
+png(here::here("figs", "cjs_3.4", "phi_t.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+phi_t
+dev.off()
 
 
 # cumulative survival (ignore last stage due to confounding)
@@ -417,7 +420,7 @@ cum_surv_summary <- data.frame(
     day = days_elapsed
   )
 
-ggplot(cum_surv_summary, aes(x = day, y = median)) +
+cum_phi_t <- ggplot(cum_surv_summary, aes(x = day, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point(size = 3) +
   labs(
@@ -426,6 +429,11 @@ ggplot(cum_surv_summary, aes(x = day, y = median)) +
   ) +
   scale_y_continuous(limits = c(0.8, 1)) +
   ggsidekick::theme_sleek()
+
+png(here::here("figs", "cjs_3.4", "cum_phi_t.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+cum_phi_t
+dev.off()
 
 
 ## project year random effects
@@ -439,8 +447,8 @@ n_yr_proj <- stan_data$n_yr_proj
 phi_calcs_yp <- matrix(NA, nrow = nrow(draws_phi_yp), ncol = n_yr_proj)
 for (i in 1:n_yr_proj) {
   col_name <- paste0("alpha_yr_proj_phi[", i, "]")
-  logit_phi <- draws_phi_yp[, col_name] + alpha_phi_draws
-  phi_calcs_yp[, i] <- plogis(logit_phi)
+  logit_phi <- draws_phi_yp[, col_name]
+  phi_calcs_yp[, i] <- logit_phi#plogis(logit_phi)
   # phi_calcs_yp[, i] <- draws_phi_yp[, col_name]
 }
 
@@ -460,7 +468,7 @@ for (i in 1:nrow(phi_summary_yp)) {
   phi_summary_yp$upper_90[i] <- quantile(phi_calcs_yp[, i], 0.95)
 }
 
-ggplot(phi_summary_yp, aes(x = as.factor(year), y = median)) +
+phi_yp_logit <- ggplot(phi_summary_yp, aes(x = as.factor(year), y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
   labs(
@@ -469,6 +477,11 @@ ggplot(phi_summary_yp, aes(x = as.factor(year), y = median)) +
   ) +
   facet_wrap(~project, scales = "free_x") +
   ggsidekick::theme_sleek()
+
+png(here::here("figs", "cjs_3.4", "logit_phi_yp.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+phi_yp_logit
+dev.off()
 
 
 ## size effects 
@@ -501,7 +514,7 @@ for (i in 1:nrow(phi_summary_fl)) {
   phi_summary_fl$upper_90[i] <- quantile(phi_calcs_fl[, i], 0.95)
 }
 
-ggplot(phi_summary_fl, aes(x = fl, y = median)) +
+phi_fl <- ggplot(phi_summary_fl, aes(x = fl, y = median)) +
   geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
   geom_line() +
   labs(
@@ -509,6 +522,12 @@ ggplot(phi_summary_fl, aes(x = fl, y = median)) +
     y = "Survival Probability",
   ) +
   ggsidekick::theme_sleek()
+
+png(here::here("figs", "cjs_3.4", "phi_fl.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+phi_fl
+dev.off()
+
 
 
 ## date effects 
@@ -543,7 +562,7 @@ for (i in 1:nrow(phi_summary_day)) {
   phi_summary_day$upper_90[i] <- quantile(phi_calcs_day[, i], 0.95)
 }
 
-ggplot(phi_summary_day, aes(x = yday, y = median)) +
+phi_date <- ggplot(phi_summary_day, aes(x = yday, y = median)) +
   geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
   geom_line() +
   labs(
@@ -551,6 +570,11 @@ ggplot(phi_summary_day, aes(x = yday, y = median)) +
     y = "Survival Probability",
   ) +
   ggsidekick::theme_sleek()
+
+png(here::here("figs", "cjs_3.4", "phi_date.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+phi_date
+dev.off()
 
 
 ## injury effects
@@ -604,7 +628,7 @@ for (i in 1:n_injury) {
   phi_summary_injury$upper_90[i] <- quantile(phi_calcs_injury[, i], 0.95)
 }
 
-ggplot(phi_summary_injury, aes(x = injury_label, y = median)) +
+phi_injury <- ggplot(phi_summary_injury, aes(x = injury_label, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
   labs(
@@ -612,6 +636,11 @@ ggplot(phi_summary_injury, aes(x = injury_label, y = median)) +
     y = "Survival Probability"
     ) +
   ggsidekick::theme_sleek()
+
+png(here::here("figs", "cjs_3.4", "phi_injury_average.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+phi_injury
+dev.off()
 
 
 # how does delta change across levels?
@@ -635,7 +664,7 @@ for (inj in 1:n_injury) {
   }
 }
 
-ggplot(cum_delta_summary, aes(x = injury_level, y = median)) +
+phi_delta <- ggplot(cum_delta_summary, aes(x = injury_level, y = median)) +
   geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
   geom_line(linewidth = 1) +
   geom_point(size = 3) +
@@ -644,6 +673,11 @@ ggplot(cum_delta_summary, aes(x = injury_level, y = median)) +
     y = "Cumulative Delta (Injury Severity Score)"
   ) +
   ggsidekick::theme_sleek()
+
+png(here::here("figs", "cjs_3.4", "phi_injury_delta.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+phi_delta
+dev.off()
 
 
 ## EXIT PROBABILITY ------------------------------------------------------------
@@ -770,7 +804,7 @@ for (i in 1:nrow(psi_summary_day)) {
   psi_summary_day$upper_90[i] <- quantile(psi_calcs_day[, i], 0.95)
 }
 
-ggplot(psi_summary_day, aes(x = yday, y = median)) +
+psi_day <- ggplot(psi_summary_day, aes(x = yday, y = median)) +
   geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
   geom_line() +
   labs(
@@ -792,7 +826,6 @@ for (i in 1:n_yr_proj) {
   col_name <- paste0("alpha_yr_proj_psi[", i, "]")
   logit_psi <- draws_psi_yp[, col_name] + alpha_psi_draws
   psi_calcs_yp[, i] <- plogis(logit_psi)
-  # psi_calcs_yp[, i] <- draws_psi_yp[, col_name]
 }
 
 psi_summary_yp <- data.frame(
@@ -811,7 +844,7 @@ for (i in 1:nrow(psi_summary_yp)) {
   psi_summary_yp$upper_90[i] <- quantile(psi_calcs_yp[, i], 0.95)
 }
 
-ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +
+psi_yp <- ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
   labs(
@@ -832,6 +865,16 @@ png(here::here("figs", "cjs_3.4", "psi_sg_beta.png"),
 psi_sg_beta
 dev.off()
 
+png(here::here("figs", "cjs_3.4", "psi_day.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+psi_day
+dev.off()
+
+png(here::here("figs", "cjs_3.4", "psi_yp.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+psi_yp
+dev.off()
+
 
 # AMONG GROUP VARIABILITY ------------------------------------------------------
 
@@ -839,6 +882,7 @@ dev.off()
 sigma_draws <- fit$draws(variables = c("sigma_alpha_t_phi", 
                                        "sigma_alpha_yr_proj_phi",
                                        "sigma_alpha_t_psi",
+                                       "sigma_alpha_yr_proj_psi",
                                        "sigma_alpha_yr_proj_t_p"),
                          format = "draws_df")
 
@@ -856,6 +900,7 @@ sigma_long_post <- sigma_draws %>%
       parameter == "sigma_alpha_t_phi" ~ "Time (phi)",
       parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
       parameter == "sigma_alpha_t_psi" ~ "Time (psi)",
+      parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
       parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Time (p)"
     ),
     param_type = case_when(
@@ -868,9 +913,10 @@ sigma_long_post <- sigma_draws %>%
 
 # include prior for context
 prior_samples <- data.frame(
-  sigma_alpha_t_phi = rexp(nrow(sigma_draws), rate = 2),
+  sigma_alpha_t_phi = rexp(nrow(sigma_draws), rate = 1),
   sigma_alpha_yr_proj_phi = rexp(nrow(sigma_draws), rate = 2),
-  sigma_alpha_t_psi = rexp(nrow(sigma_draws), rate = 2),
+  sigma_alpha_t_psi = rexp(nrow(sigma_draws), rate = 1),
+  sigma_alpha_yr_proj_psi = rexp(nrow(sigma_draws), rate = 2),
   sigma_alpha_yr_proj_t_p = rexp(nrow(sigma_draws), rate = 1)
 )
 
@@ -885,6 +931,7 @@ sigma_long_prior <- prior_samples %>%
       parameter == "sigma_alpha_t_phi" ~ "Time (phi)",
       parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
       parameter == "sigma_alpha_t_psi" ~ "Time (psi)",
+      parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
       parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Time (p)"
     ),
     param_type = case_when(
@@ -898,7 +945,7 @@ sigma_long_prior <- prior_samples %>%
 # Combine
 sigma_combined <- bind_rows(sigma_long_post, sigma_long_prior)
 
-ggplot(sigma_combined, aes(x = value, fill = distribution, color = distribution)) +
+sigma <- ggplot(sigma_combined, aes(x = value, fill = distribution, color = distribution)) +
   geom_density(alpha = 0.4, linewidth = 1) +
   facet_wrap(~ param_label, ncol = 2) +
   labs(
@@ -916,3 +963,8 @@ ggplot(sigma_combined, aes(x = value, fill = distribution, color = distribution)
     strip.text = element_text(face = "bold", size = 11),
     legend.position = "bottom"
   )
+
+png(here::here("figs", "cjs_3.4", "sigma.png"), 
+    height = 4, width = 5, res = 250, units = "in")
+sigma
+dev.off()

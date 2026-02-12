@@ -104,21 +104,28 @@ model_file <- here::here("stan", "msf-cjs-v3.4.stan")
 
 mod <- cmdstan_model(model_file)
 
-fit <- mod$sample(
-  data = stan_data,
-  chains = 4,
-  parallel_chains = 4,
-  iter_warmup = 750,
-  iter_sampling = 1000,
-  seed = 123
-)
-saveRDS(
-  fit,
-  here::here("data", "model_fits", "fit_v3.4.rds")
-)
+# fit <- mod$sample(
+#   data = stan_data,
+#   chains = 4,
+#   parallel_chains = 4,
+#   iter_warmup = 750,
+#   iter_sampling = 1000,
+#   seed = 123
+# )
+# saveRDS(
+#   fit,
+#   here::here("data", "model_fits", "fit_v3.4.rds")
+# )
 fit <- readRDS(
   here::here("data", "model_fits", "fit_v3.4.rds")
 )
+
+# save draws
+# draws <- fit$draws(format = "draws_matrix")
+# saveRDS(draws, here::here("data", "model_fits", "draws_v3.4.rds"))
+
+draws <- readRDS(here::here("data", "model_fits", "draws_v3.4.rds"))
+
 
 
 # check n_eff/rhat
@@ -283,8 +290,7 @@ dev.off()
 
 ## DETECTION PROB POSTERIOR ----------------------------------------------------
 
-draws_p <- fit$draws(variables = c("alpha_p", "alpha_yr_proj_t_p"), 
-                     format = "draws_matrix")
+draws_p <- subset_draws(draws, variable = c("alpha_p", "alpha_yr_proj_t_p"))
 
 
 alpha_p_draws <- as.vector(draws_p[, "alpha_p"])
@@ -343,9 +349,7 @@ dev.off()
 ## SURVIVAL PROB POSTERIOR -----------------------------------------------------
 
 ## stage specific average probs 
-draws_phi <- fit$draws(variables = c("alpha_phi", "alpha_t_phi"), 
-                     format = "draws_matrix")
-
+draws_phi <- subset_draws(draws, variable = c("alpha_phi", "alpha_t_phi"))
 
 alpha_phi_draws <- as.vector(draws_phi[, "alpha_phi"])
 n_occ_minus_1 <- stan_data$n_occasions - 1
@@ -437,11 +441,12 @@ dev.off()
 
 
 ## project year random effects
-draws_phi_yp <- fit$draws(variables = c("alpha_phi", "alpha_yr_proj_phi"), 
-                       format = "draws_matrix")
+draws_phi_yp <- subset_draws(
+  draws, 
+  variables = c("alpha_phi", "alpha_yr_proj_phi")
+)
 
 
-alpha_phi_draws <- as.vector(draws_phi_yp[, "alpha_phi"])
 n_yr_proj <- stan_data$n_yr_proj
 
 phi_calcs_yp <- matrix(NA, nrow = nrow(draws_phi_yp), ncol = n_yr_proj)
@@ -485,8 +490,11 @@ dev.off()
 
 
 ## size effects 
-draws_phi_fl <- fit$draws(variables = c("alpha_phi", "beta_fl_phi"), 
-                       format = "draws_matrix")
+draws_phi_fl <- subset_draws(
+  draws, 
+  variables = c("alpha_phi", "beta_fl_phi")
+)
+
 
 alpha_phi_draws <- as.vector(draws_phi_fl[, "alpha_phi"])
 beta_fl_draws <- as.vector(draws_phi_fl[ , "beta_fl_phi"])
@@ -531,8 +539,10 @@ dev.off()
 
 
 ## date effects 
-draws_phi_day <- fit$draws(variables = c("alpha_phi", "beta_date_phi"), 
-                          format = "draws_matrix")
+draws_phi_day <- subset_draws(
+  draws, 
+  variables = c("alpha_phi", "beta_date_phi")
+)
 
 alpha_phi_draws <- as.vector(draws_phi_day[, "alpha_phi"])
 beta_day_draws <- as.vector(draws_phi_day[ , "beta_date_phi"])
@@ -578,9 +588,9 @@ dev.off()
 
 
 ## injury effects
-draws_phi_injury <- fit$draws(
-  variables = c("alpha_phi", "beta_injury_phi", "delta"), 
-  format = "draws_matrix"
+draws_phi_injury <- subset_draws(
+  draws, 
+  variables = c("alpha_phi", "beta_injury_phi", "delta")
 )
 
 alpha_phi_draws <- as.vector(draws_phi_injury[, "alpha_phi"])

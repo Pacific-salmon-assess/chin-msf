@@ -77,6 +77,11 @@ ggplot(det_dat_long, aes(x = interval, fill = as.factor(obs))) +
     )
   )
 
+det_dat_long %>% 
+  filter(
+    interval == "past_day25"
+  ) %>% 
+
 
 ## MODEL FIT -------------------------------------------------------------------
 
@@ -150,7 +155,8 @@ diags %>%
 
 
 # focus on detection rate (ie. 1 and 2 vs 0 in yrep, excluding -1)
-yrep_draws <- as_draws_df(fit$draws("y_rep"))
+yrep_draws <- subset_draws(draws, variable = c("y_rep")) %>% 
+  as_draws_df()
 
 yrep_long <- yrep_draws %>%
   pivot_longer(
@@ -286,6 +292,53 @@ png(here::here("figs", "cjs_3.4", "ppc_out.png"),
     height = 5, width = 7.5, res = 250, units = "in")
 ppc_out
 dev.off()
+
+
+# check whether biases in cr-jdf are a result of sparsity in final intervals
+det_dat_long %>%
+  filter(interval_n == "8") %>%   # exclude masked & release occasion
+  group_by(year_project, interval) %>%
+  summarise(
+    n_observable  = n(),
+    n_detected    = sum(obs >= 1),           # in-system (1) or exit (2)
+    n_in_system   = sum(obs == 1),
+    n_exit        = sum(obs == 2),
+    n_undetected  = sum(obs == 0),
+    n_exited_prev  = sum(obs == -1),
+    det_rate      = mean(obs >= 1),
+    .groups = "drop"
+  ) %>%
+  arrange(year_project, interval) %>%
+  print(n = Inf)
+
+
+# note that absolute number of estimated exits is approximately correct, timing 
+# is just misallocated resulting in biases that are accentuated as denominator
+# shrinks 
+yrep_long %>%
+  filter(str_detect(year_project, "cr-jdf|cr-bute")) %>%
+  group_by(.draw, year_project, interval_n) %>%
+  summarise(n_exit_rep = sum(y_rep == 2), .groups = "drop") %>%
+  group_by(year_project, interval_n) %>%
+  summarise(
+    med_exits = median(n_exit_rep),
+    lo = quantile(n_exit_rep, 0.1),
+    hi = quantile(n_exit_rep, 0.9),
+    .groups = "drop"
+  ) %>%
+  left_join(
+    det_dat_long %>%
+      filter(str_detect(year_project, "cr-jdf|cr-bute")) %>%
+      group_by(year_project, interval_n) %>%
+      summarise(n_exit_obs = sum(obs == 2), .groups = "drop"),
+    by = c("year_project", "interval_n")
+  ) %>%
+  ggplot(aes(x = interval_n)) +
+  geom_pointrange(aes(y = med_exits, ymin = lo, ymax = hi)) +
+  geom_point(aes(y = n_exit_obs), color = "red") +
+  facet_wrap(~year_project) +
+  labs(x = "Interval", y = "Number of Exits") +
+  ggsidekick::theme_sleek()
 
 
 ## DETECTION PROB POSTERIOR ----------------------------------------------------
@@ -693,9 +746,12 @@ dev.off()
 ## EXIT PROBABILITY ------------------------------------------------------------
 
 # how does exit probability vary among events
-draws_psi <- fit$draws(variables = c("alpha_psi", #"beta_t_psi",
-                                     "alpha_t_psi"), 
-                       format = "draws_matrix")
+draws_psi <- subset_draws(
+  draws, 
+  variables = c("alpha_psi", #"beta_t_psi",
+                "alpha_t_psi")
+)
+
 
 alpha_psi_draws <- as.vector(draws_psi[, "alpha_psi"])
 # beta_t_psi_draws <- as.vector(draws_psi[, "beta_t_psi"])
@@ -747,8 +803,10 @@ psi_t <- ggplot(psi_summary, aes(x = occasion, y = median)) +
 
 ## stock group effects
 # how does exit probability vary among events
-draws_psi_sg <- fit$draws(variables = c("alpha_psi", "beta_sg_terminal_psi"), 
-                       format = "draws_matrix")
+draws_psi_sg <- subset_draws(
+  draws, 
+  variables = c("alpha_psi", "beta_sg_terminal_psi")
+)
 
 alpha_psi_draws <- as.vector(draws_psi_sg[, "alpha_psi"])
 beta_sg_psi_draws <- as.vector(draws_psi_sg[, "beta_sg_terminal_psi"])
@@ -782,9 +840,12 @@ psi_sg_beta <- ggplot(psi_summary_sg, aes(x = sg_terminal_det, y = median)) +
   ggsidekick::theme_sleek()
 
 
+
 ## date effects 
-draws_psi_day <- fit$draws(variables = c("alpha_psi", "beta_date_psi"), 
-                           format = "draws_matrix")
+draws_psi_day <- subset_draws(
+  draws, 
+  variables = c("alpha_psi", "beta_date_psi")
+)
 
 alpha_psi_draws <- as.vector(draws_psi_day[, "alpha_psi"])
 beta_day_draws <- as.vector(draws_psi_day[ , "beta_date_psi"])
@@ -825,9 +886,10 @@ psi_day <- ggplot(psi_summary_day, aes(x = yday, y = median)) +
 
 
 ## project year random effects
-draws_psi_yp <- fit$draws(variables = c("alpha_psi", "alpha_yr_proj_psi"), 
-                          format = "draws_matrix")
-
+draws_psi_yp <- subset_draws(
+  draws, 
+  variables = c("alpha_psi", "alpha_yr_proj_psi")
+)
 alpha_psi_draws <- as.vector(draws_psi_yp[, "alpha_psi"])
 n_yr_proj <- stan_data$n_yr_proj
 
@@ -884,6 +946,59 @@ png(here::here("figs", "cjs_3.4", "psi_yp.png"),
     height = 4, width = 5, res = 250, units = "in")
 psi_yp
 dev.off()
+
+
+## Exit probability for final interval, all year/project groups, sg_terminal = low
+draws_psi_final <- subset_draws(
+  draws, 
+  variables = c("alpha_psi", "alpha_t_psi", "alpha_yr_proj_psi")
+)
+
+alpha_psi_draws   <- as.vector(draws_psi_final[, "alpha_psi"])
+# Final interval index = n_occ_minus_1 (last interval)
+t_final           <- n_occ_minus_1
+alpha_t_final_col <- paste0("alpha_t_psi[", t_final, "]")
+alpha_t_final_draws <- as.vector(draws_psi_final[, alpha_t_final_col])
+
+n_yr_proj <- stan_data$n_yr_proj
+
+psi_calcs_final <- matrix(NA, nrow = nrow(draws_psi_final), ncol = n_yr_proj)
+for (i in 1:n_yr_proj) {
+  col_name <- paste0("alpha_yr_proj_psi[", i, "]")
+  logit_psi <- alpha_psi_draws +
+    alpha_t_final_draws +               # final interval time deviation
+    as.vector(draws_psi_final[, col_name])  # yr_proj random effect
+  # sg_terminal = low: beta_sg_terminal_psi contribution omitted (= 0)
+  psi_calcs_final[, i] <- logit_psi
+}
+
+psi_summary_final <- data.frame(yr_proj = 1:n_yr_proj) %>%
+  mutate(
+    median    = NA,
+    lower_90  = NA,
+    upper_90  = NA
+  ) %>%
+  left_join(yp_key, by = "yr_proj")
+
+for (i in 1:n_yr_proj) {
+  psi_summary_final$median[i]   <- median(psi_calcs_final[, i])
+  psi_summary_final$lower_90[i] <- quantile(psi_calcs_final[, i], 0.05)
+  psi_summary_final$upper_90[i] <- quantile(psi_calcs_final[, i], 0.95)
+}
+
+ggplot(
+  psi_summary_final, 
+  aes(x = as.factor(year), y = median)
+) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_point() +
+  labs(
+    x = "Year",
+    y = "Exit Probability (final interval, sg_terminal = low)"
+  ) +
+  facet_wrap(~project, scales = "free_x") +
+  ggsidekick::theme_sleek()
+
 
 
 # AMONG GROUP VARIABILITY ------------------------------------------------------

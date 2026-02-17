@@ -271,6 +271,11 @@ det_dat2 <- det_dat1 %>%
     time_bin = ifelse(receiver_sn == "release", 0, time_bin) + 1
   ) 
 
+riv_det <- det_dat2 %>% 
+  filter(project == "cr-jdf", year == "2019", region == "in_river") %>% 
+  glimpse()
+riv_tag <- riv_det$fish %>% unique()
+riv_rows <- which(det_dat_wide$fish %in% riv_tag)
 
 # collapse to one observation per bin and individual
 det_dat3 <- det_dat2 %>%

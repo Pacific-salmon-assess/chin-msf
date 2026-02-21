@@ -22,10 +22,17 @@ dat <- readRDS(
       sst
     ),
     # define new injury score (discuss with KZ and SJ)
-    new_inj = case_when(
-      eye_wound > 1 ~ 3,
-      natural_wound == 3 | hook_wound == 3 | fin_sev == 3 | fin_num > 5 ~ 2,
-      eye_wound == 1 | natural_wound == 2 | hook_wound == 2 | fin_sev == 2 ~ 1,
+    hook_inj = case_when(
+      eye_wound == 3 | bleed == 3 ~ 3,
+      # eye_wound > 1  ~ 3,
+      bleed == 3 | eye_wound == 2 ~ 2,
+      bleed == 2 | eye_wound == 1 ~ 1,
+      TRUE ~ 0
+    ),
+    hndl_inj = case_when(
+      fin_num > 5 | fin_sev == 3 ~ 3,
+      scale_loss == 3 ~ 2,
+      scale_loss == 2 | fin_sev == 2 | fin_num > 3 ~ 1,
       TRUE ~ 0
     ),
     acoustic_year = paste(acoustic, year, sep = "_"),
@@ -45,7 +52,8 @@ dat <- readRDS(
     !is.na(acoustic)
   )
 
-dat %>% group_by(new_inj) %>% tally()
+dat %>% group_by(hook_inj) %>% tally()
+dat %>% group_by(hndl_inj) %>% tally()
 
 
 ## DETECTIONS DATA -------------------------------------------------------------
@@ -183,7 +191,7 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
   left_join(
     ., 
     dat %>% 
-      select(fish, release_time, new_inj, stock, stock_group, fl, year, project), 
+      select(fish, release_time, hndl_inj, hook_inj, stock, stock_group, fl, year, project), 
     by = "fish") %>% 
   mutate(
     det = 1,
@@ -212,6 +220,7 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
     terminal = case_when(
       region == "in_river" ~ "yes",
       region == "puget" & latitude < 47.8 & stock_group == "S_Puget" ~ "yes",
+      receiver_sn == "caught" ~ "yes",
       TRUE ~ "no"
     )
   ) 
@@ -234,8 +243,8 @@ base_map +
         color = region
         )
   ) +
-  coord_sf(xlim = c(-125.25, -124), ylim = c(50, 51)) +
-  coord_sf(xlim = c(-128.5, -122), ylim = c(46, 51)) +
+  # coord_sf(xlim = c(-125.25, -124), ylim = c(50, 51)) +
+  # coord_sf(xlim = c(-128.5, -122), ylim = c(46, 51)) +
   ggsidekick::theme_sleek()
 
 

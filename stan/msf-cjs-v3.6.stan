@@ -11,8 +11,6 @@
 // Extends from 3.4 but includes two injury scores (handling and hooking)
 
 
-NOT YET EDITED
-
 functions {
   int first_capture(array[] int y_i) {
     for (k in 1:size(y_i))
@@ -39,7 +37,8 @@ data {
   vector[nind] tag_date_z;
   vector[nind] fl_z;
   int<lower=2> n_injury;
-  array[nind] int<lower=1,upper=n_injury> injury;
+  array[nind] int<lower=1,upper=n_injury> hook_injury;
+  array[nind] int<lower=1,upper=n_injury> hndl_injury;
   vector[n_injury - 1] alpha_injury;            // shared between injury scores
   array[nind] int<lower=1,upper=2> sg_terminal; // 1 is baseline, 2 is high terminal detection prob
 }
@@ -48,15 +47,11 @@ transformed data {
   int n_occ_minus_1 = n_occasions - 1;
   array[nind] int<lower=0,upper=n_occasions> first;
   array[nind] int<lower=0,upper=n_occasions> last;
-  // vector[n_occ_minus_1] t_index;
 
   for (i in 1:nind)
     first[i] = first_capture(y[i]);
   for (i in 1:nind)
     last[i] = last_capture(y[i]);
-
-  // for (t in 1:n_occ_minus_1)
-  //   t_index[t] = t - (n_occ_minus_1 + 1) / 2.0;
 }
 
 parameters {
@@ -68,7 +63,8 @@ parameters {
   real<lower=0> sigma_alpha_yr_proj_phi;
   real beta_date_phi;
   real beta_fl_phi;
-  real beta_injury_phi;
+  real beta_hook_injury_phi;
+  real beta_hndl_injury_phi;
   simplex[n_injury - 1] delta;
 
   // detection probability
@@ -83,7 +79,6 @@ parameters {
   vector[n_yr_proj] alpha_yr_proj_psi_z;
   real<lower=0> sigma_alpha_yr_proj_psi;
   real beta_date_psi;
-  // real beta_t_psi;
   real beta_sg_terminal_psi;  // accounts for variability in individuals being detected exiting
 }
 
@@ -131,14 +126,14 @@ transformed parameters {
                             alpha_yr_proj_phi[yr_proj[i]] + alpha_t_phi[t] +
                             beta_date_phi * tag_date_z[i] +
                             beta_fl_phi * fl_z[i] +
-                            beta_injury_phi * sum(delta_inj[1:injury[i]]));
+                            beta_hook_injury_phi * sum(delta_inj[1:hook_injury[i]]) +
+                            beta_hndl_injury_phi * sum(delta_inj[1:hndl_injury[i]]));
 
       real sg_terminal_psi = (sg_terminal[i] == 2) ? beta_sg_terminal_psi : 0.0;
 
       psi[i, t] = inv_logit(alpha_psi + 
                             alpha_yr_proj_psi[yr_proj[i]] + alpha_t_psi[t] +
                             sg_terminal_psi +
-                            // beta_t_psi * t_index[t] +
                             beta_date_psi * tag_date_z[i]);
     }
   }
@@ -153,7 +148,8 @@ model {
   sigma_alpha_yr_proj_phi ~ exponential(2);
   beta_date_phi ~ normal(0, 0.5);
   beta_fl_phi ~ normal(0, 0.5);
-  beta_injury_phi ~ normal(-0.5, 0.5);
+  beta_hndl_injury_phi ~ normal(-0.5, 0.5);
+  beta_hook_injury_phi ~ normal(-0.5, 0.5);
   delta ~ dirichlet(alpha_injury);
 
   // detection prob priors
@@ -164,7 +160,6 @@ model {
   // exit prob priors
   alpha_psi ~ normal(-2.5, 1.0);
   beta_date_psi ~ normal(0, 0.5);
-  // beta_t_psi ~ normal(1.0, 0.75);
   beta_sg_terminal_psi ~ normal(0.25, 0.5);  
   to_vector(alpha_t_psi_z) ~ normal(0, 1);
   sigma_alpha_t_psi ~ exponential(1);

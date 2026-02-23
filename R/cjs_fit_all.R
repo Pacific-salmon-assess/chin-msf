@@ -11,12 +11,15 @@ library(cmdstanr)
 library(posterior)
 
 
-## import biological data
-det_dat <- readRDS(
+det_mat_list <- readRDS(
   here::here(
-    "data", "detections_matrix.rds"
+    "data", "detections_matrix_list.rds"
   )
-) %>% 
+)
+
+
+## import biological data
+det_dat <- det_mat_list$det_mat_25 %>% 
   # for now exclude Bamfield due to missing detections
   filter(
     !project %in% c("cr-bam")
@@ -40,10 +43,6 @@ det_dat <- readRDS(
       TRUE ~ 0
     )
   )
-
-det_dat %>% 
-  group_by(new_inj) %>% 
-  tally()
 
 yp_key <- det_dat %>% 
   select(year, project, year_project, yr_proj = year_project_n) %>% 
@@ -77,11 +76,6 @@ ggplot(det_dat_long, aes(x = interval, fill = as.factor(obs))) +
     )
   )
 
-det_dat_long %>% 
-  filter(
-    interval == "past_day25"
-  ) %>% 
-
 
 ## MODEL FIT -------------------------------------------------------------------
 
@@ -99,37 +93,48 @@ stan_data <- list(
   yr_proj = det_dat$year_project_n,
   tag_date_z = det_dat$yday_z,
   fl_z = det_dat$fl_z,
-  n_injury = length(unique(det_dat$new_inj)),
-  injury = det_dat$new_inj + 1,
+  n_injury = length(unique(det_dat$hook_inj)),
+  hook_injury = det_dat$hook_inj + 1,
+  hndl_injury = det_dat$hndl_inj + 1,
   alpha_injury = c(2, 3, 3), # data informed asymmetric prior but only weakly informative
   sg_terminal = det_dat$sg_terminal + 1
 )
 
-model_file <- here::here("stan", "msf-cjs-v3.4.stan")
+file_name <- "v3.6"
+
+model_file <- here::here(
+  "stan", 
+  paste("msf-cjs-", file_name, ".stan", sep = "")
+)
 
 mod <- cmdstan_model(model_file)
 
-# fit <- mod$sample(
-#   data = stan_data,
-#   chains = 4,
-#   parallel_chains = 4,
-#   iter_warmup = 750,
-#   iter_sampling = 1000,
-#   seed = 123
-# )
-# saveRDS(
-#   fit,
-#   here::here("data", "model_fits", "fit_v3.4.rds")
-# )
+fit <- mod$sample(
+  data = stan_data,
+  chains = 6,
+  parallel_chains = 6,
+  iter_warmup = 750,
+  iter_sampling = 1000,
+  seed = 123
+)
+saveRDS(
+  fit,
+  here::here("data", "model_fits",
+             paste("fit_", file_name, ".rds", sep = ""))
+)
 fit <- readRDS(
-  here::here("data", "model_fits", "fit_v3.4.rds")
+  here::here("data", "model_fits",
+             paste("fit_", file_name, ".rds", sep = ""))
 )
 
 # save draws
-# draws <- fit$draws(format = "draws_matrix")
-# saveRDS(draws, here::here("data", "model_fits", "draws_v3.4.rds"))
+draws <- fit$draws(format = "draws_matrix")
+saveRDS(draws,
+        here::here("data", "model_fits", 
+                   paste("draws_", file_name, ".rds", sep = "")))
 
-draws <- readRDS(here::here("data", "model_fits", "draws_v3.4.rds"))
+draws <- readRDS(here::here("data", "model_fits", 
+                            paste("draws_", file_name, ".rds", sep = "")))
 
 
 
@@ -137,10 +142,11 @@ draws <- readRDS(here::here("data", "model_fits", "draws_v3.4.rds"))
 summary_all <- fit$summary()
 main_params <- c("alpha_phi", "alpha_t_phi_z", "sigma_alpha_t_phi",
                   "sigma_alpha_yr_proj_phi", "alpha_yr_proj_phi_z",
-                  "beta_date_phi", "beta_fl_phi", "beta_injury_phi", "delta",
+                  "beta_date_phi", "beta_fl_phi", 
+                 "beta_hook_injury_phi", "beta_hndl_injury_phi", "delta",
                   "alpha_p", "alpha_yr_proj_t_p",
                   "alpha_psi", "alpha_t_psi_z", "sigma_alpha_t_psi",
-                  "beta_date_psi", "beta_t_psi", "beta_sg_terminal_psi")
+                  "beta_date_psi", "beta_sg_terminal_psi")
 
 diags <- fit$summary(
   variables = main_params,  c("rhat", "ess_bulk", "ess_tail")
@@ -172,7 +178,7 @@ yrep_long <- yrep_draws %>%
   left_join(
     det_dat_long %>% 
       select(fish_n, interval_n, obs, project, year, year_project, 
-             yday_z, fl_z, new_inj), 
+             yday_z, fl_z, hook_inj, hndl_inj), 
     by = c("fish_n", "interval_n")
   )
 
@@ -288,7 +294,8 @@ ppc_out <- ggplot(ppc_outcomes, aes(x = as.factor(interval_n))) +
   ggsidekick::theme_sleek()
 
 
-png(here::here("figs", "cjs_3.4", "ppc_out.png"), 
+png(here::here("figs", 
+               paste("cjs_", file_name, sep = ""), "ppc_out.png"), 
     height = 5, width = 7.5, res = 250, units = "in")
 ppc_out
 dev.off()
@@ -393,7 +400,8 @@ p_t <- ggplot(p_summary, aes(x = occasion, y = median)) +
   scale_y_continuous(limits = c(0, 1)) +
   ggsidekick::theme_sleek()
 
-png(here::here("figs", "cjs_3.4", "p_t.png"), 
+png(here::here("figs", 
+               paste("cjs_", file_name, sep = ""), "p_t.png"), 
     height = 6, width = 7.5, res = 250, units = "in")
 p_t
 dev.off()
@@ -440,7 +448,7 @@ phi_t <- ggplot(phi_summary, aes(x = occasion, y = median)) +
   ) +
   ggsidekick::theme_sleek()
 
-png(here::here("figs", "cjs_3.4", "phi_t.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "phi_t.png"), 
     height = 4, width = 5, res = 250, units = "in")
 phi_t
 dev.off()
@@ -487,7 +495,7 @@ cum_phi_t <- ggplot(cum_surv_summary, aes(x = day, y = median)) +
   scale_y_continuous(limits = c(0.8, 1)) +
   ggsidekick::theme_sleek()
 
-png(here::here("figs", "cjs_3.4", "cum_phi_t.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "cum_phi_t.png"), 
     height = 4, width = 5, res = 250, units = "in")
 cum_phi_t
 dev.off()
@@ -536,7 +544,7 @@ phi_yp_logit <- ggplot(phi_summary_yp, aes(x = as.factor(year), y = median)) +
   facet_wrap(~project, scales = "free_x") +
   ggsidekick::theme_sleek()
 
-png(here::here("figs", "cjs_3.4", "logit_phi_yp.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "logit_phi_yp.png"), 
     height = 4, width = 5, res = 250, units = "in")
 phi_yp_logit
 dev.off()
@@ -584,7 +592,7 @@ phi_fl <- ggplot(phi_summary_fl, aes(x = fl, y = median)) +
   ) +
   ggsidekick::theme_sleek()
 
-png(here::here("figs", "cjs_3.4", "phi_fl.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "phi_fl.png"), 
     height = 4, width = 5, res = 250, units = "in")
 phi_fl
 dev.off()
@@ -634,7 +642,7 @@ phi_date <- ggplot(phi_summary_day, aes(x = yday, y = median)) +
   ) +
   ggsidekick::theme_sleek()
 
-png(here::here("figs", "cjs_3.4", "phi_date.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "phi_date.png"), 
     height = 4, width = 5, res = 250, units = "in")
 phi_date
 dev.off()
@@ -643,19 +651,22 @@ dev.off()
 ## injury effects
 draws_phi_injury <- subset_draws(
   draws, 
-  variables = c("alpha_phi", "beta_injury_phi", "delta")
+  variables = c("alpha_phi", "beta_hook_injury_phi", "beta_hndl_injury_phi",
+                "delta")
 )
 
 alpha_phi_draws <- as.vector(draws_phi_injury[, "alpha_phi"])
-beta_injury_draws <- as.vector(draws_phi_injury[, "beta_injury_phi"])
-
+beta_hook_injury_draws <- as.vector(draws_phi_injury[, "beta_hook_injury_phi"])
+beta_hndl_injury_draws <- as.vector(draws_phi_injury[, "beta_hndl_injury_phi"])
 n_injury <- stan_data$n_injury
 delta_draws <- draws_phi_injury[, grepl("delta\\[", colnames(draws_phi_injury))]
 
 # Calculate cumulative injury effect for each injury level
 # Recreate delta_inj transformation: delta_inj = append_row(0, delta)
+# NOTE: assumed to be shared between hook/hndl
 n_draws <- nrow(draws_phi_injury)
-
+phi_calcs_hndl_injury <- matrix(NA, nrow = n_draws, ncol = n_injury)
+phi_calcs_hook_injury <- matrix(NA, nrow = n_draws, ncol = n_injury)
 phi_calcs_injury <- matrix(NA, nrow = n_draws, ncol = n_injury)
 
 for (inj in 1:n_injury) {
@@ -667,7 +678,15 @@ for (inj in 1:n_injury) {
     cum_delta <- rowSums(as.matrix(delta_draws[, 1:(inj - 1), drop = FALSE]))
   }
   
-  logit_phi <- alpha_phi_draws + beta_injury_draws * cum_delta
+  logit_hndl_phi <- alpha_phi_draws + beta_hndl_injury_draws * cum_delta
+  phi_calcs_hndl_injury[, inj] <- plogis(logit_hndl_phi)
+  
+  logit_hook_phi <- alpha_phi_draws + beta_hook_injury_draws * cum_delta
+  phi_calcs_hook_injury[, inj] <- plogis(logit_hook_phi)
+  
+  # total additive injury effect
+  logit_phi <- alpha_phi_draws + beta_hook_injury_draws * cum_delta +
+    beta_hndl_injury_draws * cum_delta
   phi_calcs_injury[, inj] <- plogis(logit_phi)
 }
 
@@ -681,26 +700,43 @@ phi_summary_injury <- data.frame(
     upper_90 = NA,
     injury_label = factor(
       as.factor(injury_level),
-      labels = c("Minor", "Moderate", "Severe", "Eye")
+      labels = c("Negligble", "Minor", "Moderate", "Severe")
     )
   )
 
 for (i in 1:n_injury) {
-  phi_summary_injury$median[i] <- median(phi_calcs_injury[, i])
-  phi_summary_injury$lower_90[i] <- quantile(phi_calcs_injury[, i], 0.05)
-  phi_summary_injury$upper_90[i] <- quantile(phi_calcs_injury[, i], 0.95)
+  phi_summary_injury$hook_median[i] <- median(phi_calcs_hook_injury[, i])
+  phi_summary_injury$hook_lower_90[i] <- quantile(phi_calcs_hook_injury[, i], 0.05)
+  phi_summary_injury$hook_upper_90[i] <- quantile(phi_calcs_hook_injury[, i], 0.95)
+  phi_summary_injury$hndl_median[i] <- median(phi_calcs_hndl_injury[, i])
+  phi_summary_injury$hndl_lower_90[i] <- quantile(phi_calcs_hndl_injury[, i], 0.05)
+  phi_summary_injury$hndl_upper_90[i] <- quantile(phi_calcs_hndl_injury[, i], 0.95)
+  phi_summary_injury$total_median[i] <- median(phi_calcs_injury[, i])
+  phi_summary_injury$total_lower_90[i] <- quantile(phi_calcs_injury[, i], 0.05)
+  phi_summary_injury$total_upper_90[i] <- quantile(phi_calcs_injury[, i], 0.95)
 }
 
-phi_injury <- ggplot(phi_summary_injury, aes(x = injury_label, y = median)) +
+phi_summary_inj_long <- phi_summary_injury %>% 
+  pivot_longer(
+    cols = -c(injury_level, injury_label),
+    names_to = c("source", ".value"),
+    names_pattern = "^(.+)_(median|lower_90|upper_90)$"
+  ) %>% 
+  filter(
+    !is.na(source)
+  )
+
+phi_injury <- ggplot(phi_summary_inj_long, aes(x = injury_label, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
   labs(
     x = "Injury Level",
     y = "Survival Probability"
-    ) +
-  ggsidekick::theme_sleek()
+  ) +
+  ggsidekick::theme_sleek() +
+  facet_wrap(~source)
 
-png(here::here("figs", "cjs_3.4", "phi_injury_average.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "phi_injury_average.png"), 
     height = 4, width = 5, res = 250, units = "in")
 phi_injury
 dev.off()
@@ -737,7 +773,7 @@ phi_delta <- ggplot(cum_delta_summary, aes(x = injury_level, y = median)) +
   ) +
   ggsidekick::theme_sleek()
 
-png(here::here("figs", "cjs_3.4", "phi_injury_delta.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "phi_injury_delta.png"), 
     height = 4, width = 5, res = 250, units = "in")
 phi_delta
 dev.off()
@@ -927,22 +963,22 @@ psi_yp <- ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +
   ggsidekick::theme_sleek()
 
 
-png(here::here("figs", "cjs_3.4", "psi_t.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "psi_t.png"), 
     height = 4, width = 5, res = 250, units = "in")
 psi_t
 dev.off()
 
-png(here::here("figs", "cjs_3.4", "psi_sg_beta.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "psi_sg_beta.png"), 
     height = 4, width = 5, res = 250, units = "in")
 psi_sg_beta
 dev.off()
 
-png(here::here("figs", "cjs_3.4", "psi_day.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "psi_day.png"), 
     height = 4, width = 5, res = 250, units = "in")
 psi_day
 dev.off()
 
-png(here::here("figs", "cjs_3.4", "psi_yp.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "psi_yp.png"), 
     height = 4, width = 5, res = 250, units = "in")
 psi_yp
 dev.off()
@@ -1070,7 +1106,8 @@ sigma_long_prior <- prior_samples %>%
 # Combine
 sigma_combined <- bind_rows(sigma_long_post, sigma_long_prior)
 
-sigma <- ggplot(sigma_combined, aes(x = value, fill = distribution, color = distribution)) +
+sigma <- ggplot(sigma_combined, aes(x = value, fill = distribution, 
+                                    color = distribution)) +
   geom_density(alpha = 0.4, linewidth = 1) +
   facet_wrap(~ param_label, ncol = 2) +
   labs(
@@ -1080,16 +1117,16 @@ sigma <- ggplot(sigma_combined, aes(x = value, fill = distribution, color = dist
     color = "Distribution"
   ) +
   scale_fill_manual(values = c("Prior" = "gray50", "Posterior" = "#E69F00"),
-                    labels = c("Prior: Exp(2)", "Posterior")) +
+                    labels = c("Prior", "Posterior")) +
   scale_color_manual(values = c("Prior" = "gray30", "Posterior" = "#D55E00"),
-                     labels = c("Prior: Exp(2)", "Posterior")) +
+                     labels = c("Prior", "Posterior")) +
   ggsidekick::theme_sleek() +
   theme(
     strip.text = element_text(face = "bold", size = 11),
     legend.position = "bottom"
   )
 
-png(here::here("figs", "cjs_3.4", "sigma.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "sigma.png"), 
     height = 4, width = 5, res = 250, units = "in")
 sigma
 dev.off()

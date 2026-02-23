@@ -4,6 +4,7 @@
 ## July 28, 2025
 
 library(tidyverse)
+library(mapdata)
 
 
 # Import all fish tagdata
@@ -222,11 +223,30 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
       region == "puget" & latitude < 47.8 & stock_group == "S_Puget" ~ "yes",
       receiver_sn == "caught" ~ "yes",
       TRUE ~ "no"
+    ),
+    # duration in days
+    time_since_tag = as.numeric((date_time - release_time) / (60 * 60 * 24)), 
+    # 43 fish tagged in cr-jdf have detections preceding release time (<1 hr); 
+    # assume these were from local receiver with incorrect time correction and
+    # adjust to be shortly after release
+    time_since_tag = ifelse(
+      receiver_sn != "release" & time_since_tag <= 0, 0.01, time_since_tag
     )
   ) 
 
+
 # check locations
-base_map <- readRDS(here::here("data", "base_map.RDS"))
+w_can <- map_data("worldHires", region = c("usa", "canada")) %>%
+  filter(long < -110) 
+base_map <- ggplot() +
+  geom_polygon(data = w_can, mapping = aes(x = long, y = lat, group = group), 
+               color = "black", fill = "darkgrey") + 
+  labs(x = "", y = "") +
+  ggsidekick::theme_sleek() +
+  theme(strip.background = element_rect(colour="white", fill="white"),
+        legend.position = "top") +
+  coord_fixed(xlim = c(-128.5, -122), ylim = c(48, 51), ratio = 1.3) 
+
 dd_locs <- det_dat1 %>%
   mutate(
     rec = ifelse(receiver_sn == "caught", "capture", "acoustic")
@@ -259,91 +279,91 @@ base_map +
 ## Generate spatially explicit detection history consisting of binary detection
 # histories with each encounter representing a distinct array. Encounter order
 # varies among stocks so that off route encounters occur before en route
-
-det_dat2 <- det_dat1 %>%
+det_hist_foo <- function(
+    break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)
+    ) {
   # define detections
-  mutate(
-    # duration in days
-    time_since_tag = as.numeric((date_time - release_time) / (60 * 60 * 24)), 
-    # 43 fish tagged in cr-jdf have detections preceding release time (<1 hr); 
-    # assume these were from local receiver with incorrect time correction and
-    # adjust to be shortly after release
-    time_since_tag = ifelse(
-      receiver_sn != "release" & time_since_tag <= 0, 0.01, time_since_tag
+  det_dat2 <- det_dat1 %>%
+    mutate(
+      time_bin = cut(
+        time_since_tag,
+        breaks = break_seq,
+        right = TRUE,
+        labels = FALSE
       ),
-    time_bin = cut(
-      time_since_tag,
-      breaks = c(0, 1, 5, 10, 15, 20, 25, Inf),
-      right = TRUE,
-      labels = FALSE
-    ),
-    time_bin = ifelse(receiver_sn == "release", 0, time_bin) + 1
-  ) 
-
-riv_det <- det_dat2 %>% 
-  filter(project == "cr-jdf", year == "2019", region == "in_river") %>% 
-  glimpse()
-riv_tag <- riv_det$fish %>% unique()
-riv_rows <- which(det_dat_wide$fish %in% riv_tag)
-
-# collapse to one observation per bin and individual
-det_dat3 <- det_dat2 %>%
-  group_by(fish, time_bin) %>%
-  summarize(
-    y = case_when(
-      any(terminal == "yes") ~ 2,    # Exit takes precedence
-      any(terminal == "no") ~ 1,    # System detection
-      TRUE ~ 0
-    ),
-    .groups = "drop"
-  ) %>% 
-  arrange(fish, time_bin)
-
-
-det_dat_wide <- det_dat3 %>%
-  pivot_wider(names_from = time_bin, values_from = y, values_fill = 0,
-              names_sort = TRUE # ensure ascending order
-              ) %>%
-  arrange(fish)
-
-det_mat <- det_dat_wide[ , -1]  # Remove ID
-
-# Mask values after exit observed (i.e. first "2")
-for (i in 1:nrow(det_mat)) {
-  for (j in 2:ncol(det_mat)) {
-    if (det_mat[i, j - 1] == 2 | det_mat[i, j - 1] == -1) {
-      det_mat[i, j] <- -1
+      time_bin = ifelse(receiver_sn == "release", 0, time_bin) + 1
+    ) 
+  
+  # collapse to one observation per bin and individual
+  det_dat3 <- det_dat2 %>%
+    group_by(fish, time_bin) %>%
+    summarize(
+      y = case_when(
+        any(terminal == "yes") ~ 2,    # Exit takes precedence
+        any(terminal == "no") ~ 1,    # System detection
+        TRUE ~ 0
+      ),
+      .groups = "drop"
+    ) %>% 
+    arrange(fish, time_bin)
+  
+  
+  det_dat_wide <- det_dat3 %>%
+    pivot_wider(names_from = time_bin, values_from = y, values_fill = 0,
+                names_sort = TRUE # ensure ascending order
+    ) %>%
+    arrange(fish)
+  
+  det_mat <- det_dat_wide[ , -1]  # Remove ID
+  
+  # Mask values after exit observed (i.e. first "2")
+  for (i in 1:nrow(det_mat)) {
+    for (j in 2:ncol(det_mat)) {
+      if (det_mat[i, j - 1] == 2 | det_mat[i, j - 1] == -1) {
+        det_mat[i, j] <- -1
+      }
     }
   }
+  new_col_names <- c(
+    "release",
+    paste("day", break_seq[2:(length(break_seq) - 1)], sep = ""),
+    paste("past_day", break_seq[length(break_seq) - 1], sep = "")
+  )
+  colnames(det_mat) <- paste(
+    "det_", 
+    new_col_names,
+    sep = ""
+  )
+  
+  cbind(
+    fish = det_dat_wide$fish, det_mat
+  ) %>% 
+    left_join(
+      ., 
+      dat %>% 
+        select(fish, project, yday, year, fl, stock_group, 
+               hook_inj, hndl_inj),
+      by = "fish"
+    ) %>% 
+    # add single detection of individual detected over multiple weeks on Beecher array
+    # (assumed tagging mortality)
+    mutate(
+      det_day1 = ifelse(fish == "msf_01", 1, det_day1)
+    )
 }
-colnames(det_mat) <- paste(
-  "det_", 
-  c("release", "day1", "day5", "day10", "day15", "day20", "day25", 
-    "past_day25"),
-  sep = ""
-  )
 
-det_dat_out <- cbind(
-  fish = det_dat_wide$fish, det_mat
-  ) %>% 
-  left_join(
-    ., 
-    dat %>% 
-      select(fish, project, yday, year, fl, stock_group, 
-             # hook_loc, injury, scale_loss, fin_dam,
-             new_inj),
-    by = "fish"
-  ) %>% 
-  # add single detection of individual detected over multiple weeks on Beecher array
-  # (assumed tagging mortality)
-  mutate(
-    det_day1 = ifelse(fish == "msf_01", 1, det_day1)
-  )
+det_mat_15 <- det_hist_foo(break_seq = c(0, 1, 2, 3, 5, 10, 15, Inf))
+det_mat_25 <- det_hist_foo(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf))
+det_mat_50 <- det_hist_foo(break_seq = c(0, 1, 5, 10, 20, 30, 40, 50, Inf))
+
+det_mat_list <- list(det_mat_15, det_mat_25, det_mat_50)
+names(det_mat_list) <- c("det_mat_15", "det_mat_25", "det_mat_50")
+
 
 saveRDS(
-  det_dat_out,
+  det_mat_list,
   here::here(
-    "data", "detections_matrix.rds"
+    "data", "detections_matrix_list.rds"
   )
 )
 

@@ -100,7 +100,7 @@ stan_data <- list(
   sg_terminal = det_dat$sg_terminal + 1
 )
 
-file_name <- "v3.6"
+file_name <- "v3.6_50day"
 
 model_file <- here::here(
   "stan", 
@@ -737,7 +737,7 @@ phi_injury <- ggplot(phi_summary_inj_long, aes(x = injury_label, y = median)) +
   facet_wrap(~source)
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), "phi_injury_average.png"), 
-    height = 4, width = 5, res = 250, units = "in")
+    height = 4, width = 7.5, res = 250, units = "in")
 phi_injury
 dev.off()
 
@@ -1058,11 +1058,11 @@ sigma_long_post <- sigma_draws %>%
   mutate(
     # Create cleaner labels
     param_label = case_when(
-      parameter == "sigma_alpha_t_phi" ~ "Time (phi)",
+      parameter == "sigma_alpha_t_phi" ~ "Interval (phi)",
       parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
-      parameter == "sigma_alpha_t_psi" ~ "Time (psi)",
+      parameter == "sigma_alpha_t_psi" ~ "Interval (psi)",
       parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
-      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Time (p)"
+      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)"
     ),
     param_type = case_when(
       str_detect(parameter, "phi") ~ "Survival (phi)",
@@ -1089,11 +1089,11 @@ sigma_long_prior <- prior_samples %>%
   ) %>%
   mutate(
     param_label = case_when(
-      parameter == "sigma_alpha_t_phi" ~ "Time (phi)",
+      parameter == "sigma_alpha_t_phi" ~ "Interval (phi)",
       parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
-      parameter == "sigma_alpha_t_psi" ~ "Time (psi)",
+      parameter == "sigma_alpha_t_psi" ~ "Interval (psi)",
       parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
-      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Time (p)"
+      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)"
     ),
     param_type = case_when(
       str_detect(parameter, "phi") ~ "Survival (phi)",

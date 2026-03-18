@@ -19,7 +19,8 @@ det_mat_list <- readRDS(
 
 
 ## import biological data
-det_dat <- det_mat_list$det_mat_25 %>% 
+det_mat <- det_mat_list$det_mat_50 
+det_dat <- det_mat %>% 
   # for now exclude Bamfield due to missing detections
   filter(
     !project %in% c("cr-bam")
@@ -50,6 +51,12 @@ yp_key <- det_dat %>%
   distinct()
 
 
+# identify detection timestamp columns (variable based on input matrix) and
+# clean for use as factor levels
+det_colnames <- colnames(det_mat) %>% 
+  grep("^det_", x = ., value = TRUE) %>% 
+  sub("^det_", "", x = .)
+
 det_dat_long <- det_dat %>% 
   pivot_longer(
     cols = starts_with("det_"), names_to = "interval", values_to = "obs",
@@ -58,8 +65,7 @@ det_dat_long <- det_dat %>%
   mutate(
     interval = factor(
       interval,
-      levels = c("release", "day1", "day5", "day10", 
-                 "day15", "day20", "day25", "past_day25")
+      levels = det_colnames
     ),
     interval_n = as.numeric(interval)
   ) 
@@ -100,12 +106,19 @@ stan_data <- list(
   sg_terminal = det_dat$sg_terminal + 1
 )
 
+
+# set up dirs
+mod_name <- "v3.6"
 file_name <- "v3.6_50day"
 
 model_file <- here::here(
   "stan", 
-  paste("msf-cjs-", file_name, ".stan", sep = "")
+  paste("msf-cjs-", mod_name, ".stan", sep = "")
 )
+
+fig_dir <- here::here("figs", paste0("cjs_", file_name))
+if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
+
 
 mod <- cmdstan_model(model_file)
 
@@ -140,13 +153,15 @@ draws <- readRDS(here::here("data", "model_fits",
 
 # check n_eff/rhat
 summary_all <- fit$summary()
-main_params <- c("alpha_phi", "alpha_t_phi_z", "sigma_alpha_t_phi",
-                  "sigma_alpha_yr_proj_phi", "alpha_yr_proj_phi_z",
-                  "beta_date_phi", "beta_fl_phi", 
-                 "beta_hook_injury_phi", "beta_hndl_injury_phi", "delta",
-                  "alpha_p", "alpha_yr_proj_t_p",
-                  "alpha_psi", "alpha_t_psi_z", "sigma_alpha_t_psi",
-                  "beta_date_psi", "beta_sg_terminal_psi")
+main_params <- c(
+  "alpha_phi", "alpha_t_phi_z", "sigma_alpha_t_phi",
+  "sigma_alpha_yr_proj_phi", "alpha_yr_proj_phi_z",
+  "beta_date_phi", "beta_fl_phi", 
+  "beta_hook_injury_phi", "beta_hndl_injury_phi", "delta",
+  "alpha_p", "alpha_yr_proj_t_p",
+  "alpha_psi", "alpha_t_psi_z", "sigma_alpha_t_psi",
+  "beta_date_psi", "beta_sg_terminal_psi"
+)
 
 diags <- fit$summary(
   variables = main_params,  c("rhat", "ess_bulk", "ess_tail")
@@ -387,7 +402,10 @@ for (i in 1:nrow(p_summary)) {
   p_summary$lower_90[i] <- quantile(p_calcs[, j, t], 0.05)
   p_summary$upper_90[i] <- quantile(p_calcs[, j, t], 0.95)
 }
-
+p_summary$occasion <- factor(
+  p_summary$occasion,
+  labels = c(det_colnames[-1])
+)
 
 p_t <- ggplot(p_summary, aes(x = occasion, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
@@ -398,7 +416,8 @@ p_t <- ggplot(p_summary, aes(x = occasion, y = median)) +
     y = "Detection Probability",
   ) +
   scale_y_continuous(limits = c(0, 1)) +
-  ggsidekick::theme_sleek()
+  ggsidekick::theme_sleek() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
 png(here::here("figs", 
                paste("cjs_", file_name, sep = ""), "p_t.png"), 
@@ -438,6 +457,10 @@ for (i in 1:nrow(phi_summary)) {
   phi_summary$lower_90[i] <- quantile(phi_calcs[, t], 0.05)
   phi_summary$upper_90[i] <- quantile(phi_calcs[, t], 0.95)
 }
+phi_summary$occasion <- factor(
+  phi_summary$occasion,
+  labels = c(det_colnames[-1])
+)
 
 phi_t <- ggplot(phi_summary, aes(x = occasion, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
@@ -446,7 +469,8 @@ phi_t <- ggplot(phi_summary, aes(x = occasion, y = median)) +
     x = "Detection Occasion",
     y = "Survival Probability",
   ) +
-  ggsidekick::theme_sleek()
+  ggsidekick::theme_sleek() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), "phi_t.png"), 
     height = 4, width = 5, res = 250, units = "in")
@@ -468,9 +492,13 @@ cum_surv_calcs <- cbind(
   t(apply(phi_calcs, 1, cumprod))  # Cumulative product for each draw
 )
 
-
-interval_days <- c(0, 1, 4, 5, 5, 5, 5)  # Days at each occasion
+# for 25 day matrix
+# interval_days <- c(0, 1, 4, 5, 5, 5, 5)  # Days at each occasion
+# days_elapsed <- cumsum(interval_days)     # Cumulative days: 0, 1, 6, 11, 16, 21, 26
+# for 50 day matrix
+interval_days <- c(0, 1, 4, 5, 10, 10, 10, 10)  # Days at each occasion
 days_elapsed <- cumsum(interval_days)     # Cumulative days: 0, 1, 6, 11, 16, 21, 26
+
 
 cum_surv_summary <- data.frame(
   occasion = 1:(n_occ_minus_1 + 1),
@@ -492,7 +520,6 @@ cum_phi_t <- ggplot(cum_surv_summary, aes(x = day, y = median)) +
     x = "Days Since Tagging",
     y = "Cumulative Survival Probability"
   ) +
-  scale_y_continuous(limits = c(0.8, 1)) +
   ggsidekick::theme_sleek()
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), "cum_phi_t.png"), 
@@ -827,6 +854,11 @@ for (i in 1:n_occ_minus_1) {
   psi_summary$upper_90[i] <- quantile(psi_calcs[, i], 0.95)
 }
 
+psi_summary$occasion <- factor(
+  psi_summary$occasion,
+  labels = c(det_colnames[-1])
+)
+
 psi_t <- ggplot(psi_summary, aes(x = occasion, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
@@ -834,7 +866,8 @@ psi_t <- ggplot(psi_summary, aes(x = occasion, y = median)) +
     x = "Detection Occasion",
     y = "Exit Probability"
     ) +
-  ggsidekick::theme_sleek()
+  ggsidekick::theme_sleek() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
 
 ## stock group effects

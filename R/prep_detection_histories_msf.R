@@ -49,12 +49,10 @@ dat <- readRDS(
   ) %>%
   # remove 2025 releases for now (incomplete detections)
   filter(
-    !year == "2025",
+    !(year == "2025" & project == "cr-jdf"),
     !is.na(acoustic)
   )
 
-dat %>% group_by(hook_inj) %>% tally()
-dat %>% group_by(hndl_inj) %>% tally()
 
 
 ## DETECTIONS DATA -------------------------------------------------------------
@@ -279,9 +277,7 @@ base_map +
 ## Generate spatially explicit detection history consisting of binary detection
 # histories with each encounter representing a distinct array. Encounter order
 # varies among stocks so that off route encounters occur before en route
-det_hist_foo <- function(
-    break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)
-    ) {
+det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
   # define detections
   det_dat2 <- det_dat1 %>%
     mutate(

@@ -85,7 +85,8 @@ parameters {
 transformed parameters {
   vector[n_yr_proj] alpha_yr_proj_phi = alpha_yr_proj_phi_z * sigma_alpha_yr_proj_phi;
   vector[n_occ_minus_1] alpha_t_phi = alpha_t_phi_z * sigma_alpha_t_phi; 
-  vector[n_injury] delta_inj = append_row(0, delta);
+  vector[n_injury] delta_inj = append_row(rep_vector(0.0, 1), delta);
+
 
   matrix[n_yr_proj, n_occ_minus_1] alpha_yr_proj_t_p = alpha_yr_proj_t_p_z * sigma_alpha_yr_proj_t_p;
 
@@ -199,6 +200,7 @@ model {
       // Exited at exit_time
       if (exit_time - 1 <= n_occ_minus_1) {
         lp += log(psi[i, exit_time - 1]);
+        lp += log(p[i, exit_time]); 
       }
       
       // Observations before exit

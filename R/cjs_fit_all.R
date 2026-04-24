@@ -311,7 +311,7 @@ ppc_out <- ggplot(ppc_outcomes, aes(x = as.factor(interval_n))) +
 
 png(here::here("figs", 
                paste("cjs_", file_name, sep = ""), "ppc_out.png"), 
-    height = 5, width = 7.5, res = 250, units = "in")
+    height = 5, width = 8.5, res = 250, units = "in")
 ppc_out
 dev.off()
 
@@ -1038,7 +1038,7 @@ for (i in 1:n_yr_proj) {
     alpha_t_final_draws +               # final interval time deviation
     as.vector(draws_psi_final[, col_name])  # yr_proj random effect
   # sg_terminal = low: beta_sg_terminal_psi contribution omitted (= 0)
-  psi_calcs_final[, i] <- logit_psi
+  psi_calcs_final[, i] <- boot::inv.logit(logit_psi)
 }
 
 psi_summary_final <- data.frame(yr_proj = 1:n_yr_proj) %>%

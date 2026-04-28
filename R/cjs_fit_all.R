@@ -19,7 +19,7 @@ det_mat_list <- readRDS(
 
 
 ## import biological data
-det_mat <- det_mat_list$det_mat_50 
+det_mat <- det_mat_list$det_mat_25 
 det_dat <- det_mat %>% 
   # for now exclude Bamfield due to missing detections
   filter(

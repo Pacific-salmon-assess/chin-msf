@@ -19,7 +19,7 @@ det_mat_list <- readRDS(
 
 
 ## import biological data
-det_mat <- det_mat_list$det_mat_25 
+det_mat <- det_mat_list$det_mat_50 
 det_dat <- det_mat %>% 
   # for now exclude Bamfield due to missing detections
   filter(
@@ -127,7 +127,7 @@ fit <- mod$sample(
   chains = 6,
   parallel_chains = 6,
   iter_warmup = 750,
-  iter_sampling = 1000,
+  iter_sampling = 1250,
   seed = 123
 )
 saveRDS(
@@ -197,55 +197,15 @@ yrep_long <- yrep_draws %>%
     by = c("fish_n", "interval_n")
   )
 
-# # Calculate detection rate
-# ppc_pred <- yrep_long %>%
-#   filter(y_rep != -1) %>%  # Exclude masked observations
-#   group_by(.draw, year_project, interval_n) %>%
-#   summarise(
-#     # Detection = observed (y_rep == 1 or y_rep == 2)
-#     det_rate = mean(y_rep >= 1),  # TRUE for 1 or 2, FALSE for 0
-#     .groups = "drop"
-#   ) %>%
-#   group_by(year_project, interval_n) %>%
-#   summarise(
-#     med = median(det_rate),
-#     lo = quantile(det_rate, 0.1),
-#     hi = quantile(det_rate, 0.9),
-#     .groups = "drop"
-#   ) %>%
-#   filter(interval_n != 1)  # Use != instead of !interval_n == "1"
-# 
-# # Calculate observed detection rate similarly
-# obs_det <- det_dat_long %>%
-#   filter(obs != -1) %>%  # Exclude masked
-#   group_by(year_project, interval_n) %>%
-#   summarise(
-#     det_rate = mean(obs >= 1),  # Detection if obs == 1 or 2
-#     .groups = "drop"
-#   ) %>%
-#   filter(interval_n != 1)
-# 
-# ggplot(ppc_pred, aes(x = as.factor(interval_n))) +
-#   geom_pointrange(aes(y = med, ymin = lo, ymax = hi)) +
-#   geom_point(
-#     data = obs_det,
-#     aes(y = det_rate),
-#     color = "red",
-#     size = 2,
-#     alpha = 0.6
-#   ) +
-#   facet_wrap(~ year_project) +
-#   labs(
-#     y = "Detection Rate (P(detected | observable))",
-#     x = "Interval"
-#   ) +
-#   scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.2)) +
-#   ggsidekick::theme_sleek()
-
 
 ## as above but focus on different outcomes to determine where deviations occur
 ppc_outcomes <- yrep_long %>%
-  filter(y_rep != -1) %>%
+  # this filter conditions on individuals that were actually observed and should
+  # result in closer match between ppc and obs
+  filter(obs != -1, y_rep != -1) %>%
+  # this filter generates data independent of which individuals were actually
+  # observed (i.e. does model create reasonable data)
+  # filter(y_rep != -1) %>%
   group_by(.draw, year_project, interval_n) %>%
   summarise(
     det_in_system = mean(y_rep == 1),      # Detected in system
@@ -1108,9 +1068,9 @@ sigma_long_post <- sigma_draws %>%
 # include prior for context
 prior_samples <- data.frame(
   sigma_alpha_t_phi = rexp(nrow(sigma_draws), rate = 1),
-  sigma_alpha_yr_proj_phi = rexp(nrow(sigma_draws), rate = 2),
+  sigma_alpha_yr_proj_phi = rexp(nrow(sigma_draws), rate = 1),
   sigma_alpha_t_psi = rexp(nrow(sigma_draws), rate = 1),
-  sigma_alpha_yr_proj_psi = rexp(nrow(sigma_draws), rate = 2),
+  sigma_alpha_yr_proj_psi = rexp(nrow(sigma_draws), rate = 1),
   sigma_alpha_yr_proj_t_p = rexp(nrow(sigma_draws), rate = 1)
 )
 
@@ -1149,10 +1109,8 @@ sigma <- ggplot(sigma_combined, aes(x = value, fill = distribution,
     fill = "Distribution",
     color = "Distribution"
   ) +
-  scale_fill_manual(values = c("Prior" = "gray50", "Posterior" = "#E69F00"),
-                    labels = c("Prior", "Posterior")) +
-  scale_color_manual(values = c("Prior" = "gray30", "Posterior" = "#D55E00"),
-                     labels = c("Prior", "Posterior")) +
+  scale_fill_manual(values = c("Prior" = "gray50", "Posterior" = "#E69F00")) +
+  scale_color_manual(values = c("Prior" = "gray30", "Posterior" = "#D55E00")) +
   ggsidekick::theme_sleek() +
   theme(
     strip.text = element_text(face = "bold", size = 11),

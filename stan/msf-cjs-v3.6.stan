@@ -146,7 +146,7 @@ model {
   to_vector(alpha_yr_proj_phi_z) ~ normal(0, 1);
   to_vector(alpha_t_phi_z) ~ normal(0, 1);
   sigma_alpha_t_phi ~ exponential(1);
-  sigma_alpha_yr_proj_phi ~ exponential(2);
+  sigma_alpha_yr_proj_phi ~ exponential(1);
   beta_date_phi ~ normal(0, 0.5);
   beta_fl_phi ~ normal(0, 0.5);
   beta_hndl_injury_phi ~ normal(-0.5, 0.5);
@@ -189,28 +189,16 @@ model {
     
     if (exited == 1) {
       // CASE 1: Exit was observed
-      // Individual survived up to exit_time, then exited
+      // State is fully known: alive-in-system from f to exit_time-1, exited at exit_time.
+      // Accumulate phi, (1-psi), and detection terms in a single pass.
       
-      for (t in (f + 1):exit_time) {
-        if (t - 1 <= n_occ_minus_1) {
-          lp += log(phi[i, t - 1]);  // Survived to t
-        }
-      }
-      
-      // Exited at exit_time
-      if (exit_time - 1 <= n_occ_minus_1) {
-        lp += log(psi[i, exit_time - 1]);
-        lp += log(p[i, exit_time]); 
-      }
-      
-      // Observations before exit
       for (t in (f + 1):(exit_time - 1)) {
+        // Interval t-1 -> t: survived and did not exit
+        lp += log(phi[i, t - 1]);
+        lp += log(1 - psi[i, t - 1]);
+        // Detection at t: only skip observation term if receiver was absent;
+        // survival and non-exit are known regardless of masking
         if (y[i, t] != -1) {
-          // Must not have exited yet
-          if (t - 1 <= n_occ_minus_1) {
-            lp += log(1 - psi[i, t - 1]);
-          }
-          // Detection outcome
           if (y[i, t] == 1) {
             lp += log(p[i, t]);
           } else {
@@ -219,32 +207,34 @@ model {
         }
       }
       
+      // Interval exit_time-1 -> exit_time: survived and exited, exit detected
+      lp += log(phi[i, exit_time - 1]);
+      lp += log(psi[i, exit_time - 1]);
+      lp += log(p[i, exit_time]);
+      
     } else {
       // CASE 2: No exit observed - need to marginalize
       // Build chi: P(never seen again | alive and in system at t)
       
       vector[n_occasions + 1] chi;
-      chi[n_occasions + 1] = 1.0;  // Certain to not be seen after study
-      
-      for (t_rev in 1:n_occasions) {
-        int t = n_occasions - t_rev + 1;
-        real phi_t = (t <= n_occ_minus_1) ? phi[i, t] : 1.0;
-        real psi_t = (t <= n_occ_minus_1) ? psi[i, t] : 0.0;
-        real p_t = p[i, t];
-        
-        // Not detected again = (die) OR (survive AND exit undetected) OR (survive AND stay AND not detected AND not seen after)
-        // Exit can be detected (y=2) or undetected (y=0), only undetected exits go into chi
-        chi[t] = (1 - phi_t) + 
-                 phi_t * psi_t * (1 - p_t) +  // Exit but not detected
-                 phi_t * (1 - psi_t) * (1 - p_t) * chi[t + 1];  // Stay, not detected, never seen after
+      chi[n_occasions] = 1.0;
+      for (t_rev in 1:n_occ_minus_1) {
+        int t = n_occasions - t_rev;  // counts down: n_occasions-1, ..., 1
+        chi[t] = (1 - phi[i, t]) +
+                 phi[i, t] * psi[i, t] * (1 - p[i, t + 1]) +
+                 phi[i, t] * (1 - psi[i, t]) * (1 - p[i, t + 1]) * chi[t + 1];
       }
       
       // Observations from first+1 to last
+      // The individual is known to be alive-in-system at l (detected there),
+      // so survival and non-exit must have occurred over every interval,
+      // regardless of whether the receiver was present at intermediate occasions.
       for (t in (f + 1):l) {
-        if (y[i, t] != -1 && t - 1 <= n_occ_minus_1) {
-          lp += log(phi[i, t - 1]);      // Survived
-          lp += log(1 - psi[i, t - 1]);  // Did not exit
-          
+        // State terms: always accumulated (state is known from bracketing detections)
+        lp += log(phi[i, t - 1]);      // Survived interval t-1 -> t
+        lp += log(1 - psi[i, t - 1]);  // Did not exit over interval t-1 -> t
+        // Detection term: only when receiver was present
+        if (y[i, t] != -1) {
           if (y[i, t] == 1) {
             lp += log(p[i, t]);
           } else {
@@ -267,41 +257,45 @@ generated quantities {
   array[nind, n_occasions] int y_rep;
 
   for (i in 1:nind) {
-    int z = 1;  // 1=alive-in-system, 2=exited, 3=dead
-    int exit_observed = 0;  // Track if we've observed an exit
-    
-    for (t in 1:n_occasions) {
-      // State transitions (only if alive and haven't exited)
-      if (t > 1 && z == 1 && t - 1 <= n_occ_minus_1) {
+    if (first[i] == 0) {
+      for (t in 1:n_occasions) y_rep[i, t] = -1;
+      continue;
+    }
+  
+    int f = first[i];
+    int z = 1;
+    int exit_observed = 0;
+  
+    // Mask pre-release occasions
+    for (t in 1:(f - 1)) y_rep[i, t] = -1;
+  
+    // Condition on release at f
+    y_rep[i, f] = 1;
+  
+    for (t in (f + 1):n_occasions) {
+      if (z == 1) {
         int survive = bernoulli_rng(phi[i, t - 1]);
         if (survive == 1) {
           int exit_event = bernoulli_rng(psi[i, t - 1]);
-          if (exit_event == 1) {
-            z = 2;  // Fish has exited
-          }
+          if (exit_event == 1) z = 2;
         } else {
-          z = 3;  // Fish has died
+          z = 3;
         }
       }
       
-      // Observations
-      if (y[i, t] == -1 || exit_observed == 1) {
-        // Either original data was masked, or we've observed exit and are masking
+      if (exit_observed == 1) {
         y_rep[i, t] = -1;
       } else if (z == 1) {
-        // Alive in system: may be detected
         y_rep[i, t] = bernoulli_rng(p[i, t]);
       } else if (z == 2) {
-        // Exited: may observe exit (y=2) or just see non-detection (y=0)
         int detect_exit = bernoulli_rng(p[i, t]);
         if (detect_exit == 1) {
-          y_rep[i, t] = 2;  // Observed exit
-          exit_observed = 1;  // Mark that we've observed exit (mask future)
+          y_rep[i, t] = 2;
+          exit_observed = 1;
         } else {
-          y_rep[i, t] = 0;  // Unobserved exit (looks like non-detection/death)
+          y_rep[i, t] = 0;
         }
       } else {
-        // Dead (z == 3)
         y_rep[i, t] = 0;
       }
     }

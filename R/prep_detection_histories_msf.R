@@ -49,7 +49,7 @@ dat <- readRDS(
   ) %>%
   # remove 2025 releases for now (incomplete detections)
   filter(
-    !(year == "2025" & project == "cr-jdf"),
+    !(year == "2025" & project == "cr-psc"),
     !is.na(acoustic)
   )
 
@@ -59,130 +59,154 @@ dat <- readRDS(
 
 
 # UBC recaptures (necessary to filter out duplicate detections)
-ubc_recap <- readRDS(
-  here::here(
-    "data", "ubc", "clean_psl_tag_recaptures.RDS"
-  )
-)
+# ubc_recap <- readRDS(
+#   here::here(
+#     "data", "ubc", "clean_psl_tag_recaptures.RDS"
+#   )
+# )
+# 
+# ubc_rec1 <- readRDS(
+#   here::here(
+#     "data", "ubc", "novel_bute.RDS"
+#   )
+# )
+# ubc_rec2 <- readRDS(
+#   here::here(
+#     "data", "ubc", "novel_barkley.RDS"
+#   )
+# )
+# 
+# # detections from UBC projects in Port Renfrew, Bute Inlet, and Discovery Islands
+# dets_ubc1 <- readRDS(
+#   here::here(
+#     "data", "ubc", "psl_bute_dets.RDS"
+#   )
+# ) %>% 
+#   rename(acoustic = tag_id) %>%
+#   # evidence of duplicate detections (same tag, receiver, location and timestamp);
+#   # id and remove
+#   group_by(acoustic, receiver_sn, date = datecollected, longitude, latitude) %>%
+#   mutate(new_id = row_number()) %>% 
+#   filter(new_id == 1,
+#          # remove here and add in subsequently 
+#          !receiver == "release") %>% 
+#   ungroup() %>% 
+#   left_join(
+#     ., 
+#     dat %>% select(fish, acoustic, release_date = date, project), 
+#     by = "acoustic",
+#     relationship = "many-to-many"
+#   ) %>%
+#   left_join(
+#     ., ubc_recap %>% select(fish, harvest_date), by = "fish"
+#   ) %>% 
+#   # some tags redeployed, filter and remove if deployment date after detection
+#   # date filter and remove
+#   mutate(
+#     drop = case_when(
+#       date < release_date ~ "yes",
+#       date > harvest_date ~ "yes",
+#       TRUE ~ "no"
+#       ),
+#     marine = case_when(
+#       latitude > 49 & longitude > -123.25 ~ "no", # fraser
+#       latitude > 48.7 & latitude < 48.8 & longitude > -123.7 & 
+#         longitude < -123.62 ~ "no", #cowichan
+#       latitude > 48.5 & latitude < 49 & longitude < -124 & 
+#         longitude > -124.4 ~ "no", #cowichan
+#       TRUE ~ "yes"
+#     )
+#   ) %>% 
+#   filter(
+#     drop == "no"
+#   )
+# 
+# 
+# # add release and recapture info to UBC detections
+# rel_dum <- dat %>% 
+#   filter(
+#     project %in% c("cr", "cr-bute", "cr-jdf")
+#   ) %>% 
+#   mutate(
+#     receiver_sn = "release",
+#     station_name = NA,
+#     marine = "yes"
+#   ) %>% 
+#   select(
+#     fish, acoustic, receiver_sn, date_time = release_time, latitude,
+#     longitude, station_name, marine
+#   )
+# recap_dum <- ubc_recap %>% 
+#   filter(fish %in% rel_dum$fish) %>% 
+#   mutate(
+#     receiver_sn = "caught",
+#     station_name = NA,
+#     marine = ifelse(in_river == "yes", "no", "yes"),
+#     latitude = NaN,
+#     longitude = NaN
+#   ) %>% 
+#   select(
+#     fish, acoustic, receiver_sn, date_time = harvest_date, latitude,
+#     longitude, station_name, marine
+#   )
+# 
+# dets_ubc <- list(
+#   dets_ubc1 %>% 
+#     mutate(receiver_sn = as.character(receiver_sn)) %>% 
+#     select(
+#       fish, acoustic, receiver_sn, date_time = date, latitude, longitude, 
+#       station_name = receiver_group, marine
+#     ),
+#   rel_dum,
+#   recap_dum
+# ) %>% 
+#   bind_rows() %>% 
+#   arrange(fish, acoustic, date_time)
 
-ubc_rec1 <- readRDS(
-  here::here(
-    "data", "ubc", "novel_bute.RDS"
-  )
-)
-ubc_rec2 <- readRDS(
-  here::here(
-    "data", "ubc", "novel_barkley.RDS"
-  )
-)
 
-# detections from UBC projects in Port Renfrew, Bute Inlet, and Discovery Islands
-dets_ubc1 <- readRDS(
+# detections from UBC projects 
+# Port Renfrew (cr-jdf), Bute Inlet (cr-bute), Discovery Islands (cr),  
+# Barkeley (cr-bam), and Sooke (cr-psc)
+# cleaned in chinTagging repo
+dets_ubc <- readRDS(
   here::here(
-    "data", "ubc", "psl_bute_dets.RDS"
+    "data", "ubc", "psl_detections_clean.RDS"
   )
 ) %>% 
-  rename(acoustic = tag_id) %>%
-  # evidence of duplicate detections (same tag, receiver, location and timestamp);
-  # id and remove
-  group_by(acoustic, receiver_sn, date = datecollected, longitude, latitude) %>%
-  mutate(new_id = row_number()) %>% 
-  filter(new_id == 1,
-         # remove here and add in subsequently 
-         !receiver == "release") %>% 
-  ungroup() %>% 
-  left_join(
-    ., 
-    dat %>% select(fish, acoustic, release_date = date, project), 
-    by = "acoustic",
-    relationship = "many-to-many"
-  ) %>%
-  left_join(
-    ., ubc_recap %>% select(fish, harvest_date), by = "fish"
-  ) %>% 
-  # some tags redeployed, filter and remove if deployment date after detection
-  # date filter and remove
   mutate(
-    drop = case_when(
-      date < release_date ~ "yes",
-      date > harvest_date ~ "yes",
-      TRUE ~ "no"
-      ),
-    marine = case_when(
-      latitude > 49 & longitude > -123.25 ~ "no", # fraser
-      latitude > 48.7 & latitude < 48.8 & longitude > -123.7 & 
-        longitude < -123.62 ~ "no", #cowichan
-      latitude > 48.5 & latitude < 49 & longitude < -124 & 
-        longitude > -124.4 ~ "no", #cowichan
-      TRUE ~ "yes"
-    )
+    marine = ifelse(receiver == "release", "yes", marine),
+    # remove lat/lon from capture events since not available
+    latitude = ifelse(receiver == "caught", NaN, latitude),
+    longitude = ifelse(receiver == "caught", NaN, longitude)
   ) %>% 
   filter(
-    drop == "no"
+    # remove UBC detections currently excluded
+    vemco_code %in% dat$vemco_code
   )
-
-
-# add release and recapture info to UBC detections
-rel_dum <- dat %>% 
-  filter(
-    project %in% c("cr", "cr-bute", "cr-jdf")
-  ) %>% 
-  mutate(
-    receiver_sn = "release",
-    station_name = NA,
-    marine = "yes"
-  ) %>% 
-  select(
-    fish, acoustic, receiver_sn, date_time = release_time, latitude,
-    longitude, station_name, marine
-  )
-recap_dum <- ubc_recap %>% 
-  filter(fish %in% rel_dum$fish) %>% 
-  mutate(
-    receiver_sn = "caught",
-    station_name = NA,
-    marine = ifelse(in_river == "yes", "no", "yes"),
-    latitude = NaN,
-    longitude = NaN
-  ) %>% 
-  select(
-    fish, acoustic, receiver_sn, date_time = harvest_date, latitude,
-    longitude, station_name, marine
-  )
-
-dets_ubc <- list(
-  dets_ubc1 %>% 
-    mutate(receiver_sn = as.character(receiver_sn)) %>% 
-    select(
-      fish, acoustic, receiver_sn, date_time = date, latitude, longitude, 
-      station_name = receiver_group, marine
-    ),
-  rel_dum,
-  recap_dum
-) %>% 
-  bind_rows() %>% 
-  arrange(fish, acoustic, date_time)
-
 
 
 dets_dfo1 <- readRDS(here::here("data", "detections_all.RDS"))
 dets_dfo <- dets_dfo1 %>% 
-  left_join(
-    ., 
-    dat %>%
-      mutate(vemco_code = paste(acoustic, year, sep = "_")) %>% 
-      select(vemco_code, fish, acoustic),
-    by = "vemco_code") %>% 
   filter(
-    !is.na(fish),
+    # remove DFO detections not associated with MSF tagging work
+    vemco_code %in% dat$vemco_code,
     # remove detections of individual detected over multiple weeks on Beecher
     # array; TRUNCATED VERSION ADDED BACK IN BELOW 
     !(vemco_code == "62101_2024" & receiver != "release")
+  ) 
+
+
+# update release time for UBC fish to reflect release time in detections 
+new_release <- dets_ubc %>% 
+  filter(
+    receiver == "release"
   ) %>% 
   select(
-    fish, acoustic, receiver_sn, date_time, latitude, longitude, station_name, 
-    marine
-  ) 
+    vemco_code, new_release_time = date_time
+  ) %>% 
+  group_by(vemco_code) %>% 
+  tally() %>% 
+  filter(n > 1)
 
 
 # combine detections and add region classifiers to ID terminal locations
@@ -190,12 +214,14 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
   left_join(
     ., 
     dat %>% 
-      select(fish, release_time, hndl_inj, hook_inj, stock, stock_group, fl, year, project), 
-    by = "fish") %>% 
+      select(vemco_code, fish, release_time, hndl_inj, hook_inj, stock,
+             stock_group, fl, year, project), 
+    by = "vemco_code") %>% 
   mutate(
     det = 1,
-     region = case_when(
-      marine == "no" ~ "in_river",
+    region = case_when(
+      marine == "no" | grepl("river", region) | grepl("fraser", region) ~ 
+        "in_river",
       longitude < -125.5 & latitude < 50 ~ "wcvi",
       longitude < -125.5 & latitude > 50 ~ "qcs",
       # define southgate and homathko as in_river
@@ -216,10 +242,12 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
       longitude > -124.02 & latitude < 46.3 ~ "in_river",
       latitude < 47 ~ "swwa_or",
     ),
+    marine_harvest = ifelse(
+      receiver == "caught" & marine == "yes", "yes", NA
+    ),
     terminal = case_when(
       region == "in_river" ~ "yes",
       region == "puget" & latitude < 47.8 & stock_group == "S_Puget" ~ "yes",
-      receiver_sn == "caught" ~ "yes",
       TRUE ~ "no"
     ),
     # duration in days
@@ -247,9 +275,9 @@ base_map <- ggplot() +
 
 dd_locs <- det_dat1 %>%
   mutate(
-    rec = ifelse(receiver_sn == "caught", "capture", "acoustic")
+    rec = ifelse(receiver == "caught", "capture", "acoustic")
   ) %>% 
-  select(latitude, longitude, region, rec
+  select(latitude, longitude, region, rec, marine
          ) %>%
   distinct() %>%
   filter(!is.na(latitude))
@@ -266,13 +294,6 @@ base_map +
   ggsidekick::theme_sleek()
 
 
-# dets_bark <- readRDS(
-#   here::here(
-#     "data", "ubc", "psl_barkley_dets.RDS"
-#   )
-# )
-
-
 
 ## Generate spatially explicit detection history consisting of binary detection
 # histories with each encounter representing a distinct array. Encounter order
@@ -287,7 +308,7 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
         right = TRUE,
         labels = FALSE
       ),
-      time_bin = ifelse(receiver_sn == "release", 0, time_bin) + 1
+      time_bin = ifelse(receiver == "release", 0, time_bin) + 1
     ) 
   
   # collapse to one observation per bin and individual
@@ -295,31 +316,49 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
     group_by(fish, time_bin) %>%
     summarize(
       y = case_when(
-        any(terminal == "yes") ~ 2,    # Exit takes precedence
-        any(terminal == "no") ~ 1,    # System detection
+        any(terminal == "yes") ~ 2,
+        any(terminal == "no") ~ 1,
         TRUE ~ 0
       ),
+      harvested = any(marine_harvest == "yes"),
       .groups = "drop"
-    ) %>% 
+    ) %>%
     arrange(fish, time_bin)
+  
+  # identify the bin of harvest per fish (NA if not harvested)
+  harvest_bins <- det_dat3 %>%
+    filter(harvested) %>%
+    group_by(fish) %>%
+    summarize(harvest_bin = min(time_bin), .groups = "drop")
   
   
   det_dat_wide <- det_dat3 %>%
-    pivot_wider(names_from = time_bin, values_from = y, values_fill = 0,
-                names_sort = TRUE # ensure ascending order
+    select(-harvested) %>%
+    pivot_wider(
+      names_from = time_bin, values_from = y,
+      values_fill = 0, names_sort = TRUE
     ) %>%
-    arrange(fish)
+    arrange(fish) %>%
+    left_join(harvest_bins, by = "fish")
   
-  det_mat <- det_dat_wide[ , -1]  # Remove ID
+  det_mat <- det_dat_wide %>% select(-fish, -harvest_bin)
+  harvest_bin_vec <- det_dat_wide$harvest_bin  # NA if not harvested
   
   # Mask values after exit observed (i.e. first "2")
   for (i in 1:nrow(det_mat)) {
     for (j in 2:ncol(det_mat)) {
       if (det_mat[i, j - 1] == 2 | det_mat[i, j - 1] == -1) {
         det_mat[i, j] <- -1
+      } else if (!is.na(harvest_bin_vec[i]) && (j - 1) >= harvest_bin_vec[i]) {
+        # censor bins after harvest occasion (harvest bin itself kept as-is)
+        det_mat[i, j] <- -1
+      } else if (i == which(det_dat_wide$fish == "msf_01")){
+        # censor fish that was apparent tagging mortality
+        det_mat[i, j] <- -1
       }
     }
   }
+  
   new_col_names <- c(
     "release",
     paste("day", break_seq[2:(length(break_seq) - 1)], sep = ""),
@@ -331,7 +370,7 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
     sep = ""
   )
   
-  cbind(
+  dd <- cbind(
     fish = det_dat_wide$fish, det_mat
   ) %>% 
     left_join(

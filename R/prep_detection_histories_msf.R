@@ -197,16 +197,16 @@ dets_dfo <- dets_dfo1 %>%
 
 
 # update release time for UBC fish to reflect release time in detections 
-new_release <- dets_ubc %>% 
-  filter(
-    receiver == "release"
-  ) %>% 
-  select(
-    vemco_code, new_release_time = date_time
-  ) %>% 
-  group_by(vemco_code) %>% 
-  tally() %>% 
-  filter(n > 1)
+# new_release <- dets_ubc %>% 
+#   filter(
+#     receiver == "release"
+#   ) %>% 
+#   select(
+#     vemco_code, new_release_time = date_time
+#   ) %>% 
+#   group_by(vemco_code) %>% 
+#   tally() %>% 
+#   filter(n > 1)
 
 
 # combine detections and add region classifiers to ID terminal locations
@@ -250,16 +250,27 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
       region == "puget" & latitude < 47.8 & stock_group == "S_Puget" ~ "yes",
       TRUE ~ "no"
     ),
-    # duration in days
-    time_since_tag = as.numeric((date_time - release_time) / (60 * 60 * 24)), 
-    # 43 fish tagged in cr-jdf have detections preceding release time (<1 hr); 
-    # assume these were from local receiver with incorrect time correction and
+    # adjust release times for two project-years by one hour given large number 
+    # of detections relative to release
+    release_time = if_else(
+      (project == "cr-jdf" & year == "2020") | 
+        (project == "cr" & year == "2021"),
+      release_time - hours(1),
+      release_time
+    ),
+    #duration in days
+    time_since_tag = as.numeric((date_time - release_time) / (60 * 60 * 24)),
     # adjust to be shortly after release
     time_since_tag = ifelse(
-      receiver_sn != "release" & time_since_tag <= 0, 0.01, time_since_tag
+      receiver == "release" & time_since_tag < 0, release_time, time_since_tag
+    ),
+    # one detection at the same time as release, adjust by small amount
+    time_since_tag = ifelse(
+     time_since_tag <= 0 & receiver != "release", 
+     release_time + 0.01, 
+     time_since_tag
     )
   ) 
-
 
 # check locations
 w_can <- map_data("worldHires", region = c("usa", "canada")) %>%
@@ -277,21 +288,92 @@ dd_locs <- det_dat1 %>%
   mutate(
     rec = ifelse(receiver == "caught", "capture", "acoustic")
   ) %>% 
-  select(latitude, longitude, region, rec, marine
+  select(latitude, longitude, region, rec, marine, station_name
          ) %>%
   distinct() %>%
   filter(!is.na(latitude))
 
 base_map +
   geom_point(
-    data = dd_locs,
+    data = dd_locs %>% filter(region %in% c("wcvi"),
+                              latitude > 49.1 & latitude < 49.4),
     aes(x = longitude, y = latitude,
-        color = region
+        color = station_name
         )
   ) +
-  # coord_sf(xlim = c(-125.25, -124), ylim = c(50, 51)) +
+  coord_sf(xlim = c(-125.25, -124.5), ylim = c(49., 49.5)) +
   # coord_sf(xlim = c(-128.5, -122), ylim = c(46, 51)) +
   ggsidekick::theme_sleek()
+
+
+
+## function to screen for impossible detection histories
+screen_det_histories <- function(det_mat, fish_ids = rownames(det_mat)) {
+  
+  issues <- list()
+  
+  for (i in seq_len(nrow(det_mat))) {
+    hist <- det_mat[i, ]
+    id   <- if (!is.null(fish_ids)) fish_ids[i] else i
+    
+    # Find first detection (first 1 or 2)
+    first_occ <- which(hist %in% c(1, 2))[1]
+    if (is.na(first_occ)) next  # never detected, skip
+    
+    # Work only with post-release history
+    post <- hist[first_occ:length(hist)]
+    
+    # --- Check 1: any detection (1 or 2) after a -1 ---
+    minus1_positions <- which(post == -1)
+    for (m in minus1_positions) {
+      if (m == length(post)) next  # -1 in last column, nothing after it
+      after <- post[(m + 1):length(post)]
+      if (any(after %in% c(1, 2))) {
+        issues[[length(issues) + 1]] <- data.frame(
+          fish_id = id,
+          row     = i,
+          type    = "detection_after_absent",
+          detail  = paste(post, collapse = ",")
+        )
+        break
+      }
+    }
+    
+    # --- Check 2: any observation after a 2 ---
+    mort_positions <- which(post == 2)
+    for (m in mort_positions) {
+      if (m < length(post)) {
+        after <- post[(m + 1):length(post)]
+        if (any(after %in% c(0, 1, 2))) {
+          issues[[length(issues) + 1]] <- data.frame(
+            fish_id = id,
+            row     = i,
+            type    = "observation_after_mortality",
+            detail  = paste(post, collapse = ",")
+          )
+          break
+        }
+      }
+    }
+    
+    # --- Check 3: more than one 2 ---
+    if (sum(post == 2) > 1) {
+      issues[[length(issues) + 1]] <- data.frame(
+        fish_id = id,
+        row     = i,
+        type    = "multiple_mortalities",
+        detail  = paste(post, collapse = ",")
+      )
+    }
+  }
+  
+  if (length(issues) == 0) {
+    message("No impossible detection histories found.")
+    return(invisible(NULL))
+  }
+  
+  bind_rows(issues)
+}
 
 
 
@@ -370,21 +452,27 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
     sep = ""
   )
   
-  dd <- cbind(
-    fish = det_dat_wide$fish, det_mat
-  ) %>% 
-    left_join(
-      ., 
-      dat %>% 
-        select(fish, project, yday, year, fl, stock_group, 
-               hook_inj, hndl_inj),
-      by = "fish"
+  dum <- screen_det_histories(det_mat, fish_ids = det_dat_wide$fish)
+  
+  if (is.null(dum)) {
+    cbind(
+      fish = det_dat_wide$fish, det_mat
     ) %>% 
-    # add single detection of individual detected over multiple weeks on Beecher array
-    # (assumed tagging mortality)
-    mutate(
-      det_day1 = ifelse(fish == "msf_01", 1, det_day1)
-    )
+      left_join(
+        ., 
+        dat %>% 
+          select(fish, vemco_code, project, yday, year, fl, stock_group, 
+                 hook_inj, hndl_inj),
+        by = "fish"
+      ) %>% 
+      # add single detection of individual detected over multiple weeks on Beecher array
+      # (assumed tagging mortality)
+      mutate(
+        det_day1 = ifelse(fish == "msf_01", 1, det_day1)
+      )
+  } else {
+    dum
+  }
 }
 
 det_mat_15 <- det_hist_foo(break_seq = c(0, 1, 2, 3, 5, 10, 15, Inf))

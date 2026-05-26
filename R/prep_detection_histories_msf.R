@@ -196,53 +196,70 @@ screen_det_histories <- function(det_mat, fish_ids = rownames(det_mat)) {
     hist <- det_mat[i, ]
     id   <- if (!is.null(fish_ids)) fish_ids[i] else i
     
-    # Find first detection (first 1 or 2)
-    first_occ <- which(hist %in% c(1, 2))[1]
+    # Find first detection (first 1, 2, or 3)
+    first_occ <- which(hist %in% c(1, 2, 3))[1]
     if (is.na(first_occ)) next  # never detected, skip
     
     # Work only with post-release history
     post <- hist[first_occ:length(hist)]
     
-    # --- Check 1: any detection (1 or 2) after a -1 ---
+    # --- Check 1: any detection (1, 2, or 3) after a -1 ---
     minus1_positions <- which(post == -1)
     for (m in minus1_positions) {
       if (m == length(post)) next  # -1 in last column, nothing after it
       after <- post[(m + 1):length(post)]
-      if (any(after %in% c(1, 2))) {
+      if (any(after %in% c(1, 2, 3))) {
         issues[[length(issues) + 1]] <- data.frame(
           fish_id = id,
-          row     = i,
-          type    = "detection_after_absent",
-          detail  = paste(post, collapse = ",")
+          row = i,
+          type = "detection_after_absent",
+          detail = paste(post, collapse = ",")
         )
         break
       }
     }
     
-    # --- Check 2: any observation after a 2 ---
-    mort_positions <- which(post == 2)
-    for (m in mort_positions) {
+    # --- Check 2: any non-absent observation after a 2 (live exit) ---
+    exit_positions <- which(post == 2)
+    for (m in exit_positions) {
       if (m < length(post)) {
         after <- post[(m + 1):length(post)]
-        if (any(after %in% c(0, 1, 2))) {
+        if (any(after %in% c(0, 1, 2, 3))) {
           issues[[length(issues) + 1]] <- data.frame(
             fish_id = id,
-            row     = i,
-            type    = "observation_after_mortality",
-            detail  = paste(post, collapse = ",")
+            row = i,
+            type = "observation_after_exit",
+            detail = paste(post, collapse = ",")
           )
           break
         }
       }
     }
     
-    # --- Check 3: more than one 2 ---
-    if (sum(post == 2) > 1) {
+    # --- Check 3: any non-absent observation after a 3 (confirmed harvest) ---
+    mort_positions <- which(post == 3)
+    for (m in mort_positions) {
+      if (m < length(post)) {
+        after <- post[(m + 1):length(post)]
+        if (any(after %in% c(0, 1, 2, 3))) {
+          issues[[length(issues) + 1]] <- data.frame(
+            fish_id = id,
+            row = i,
+            type = "observation_after_mortality",
+            detail = paste(post, collapse = ",")
+          )
+          break
+        }
+      }
+    }
+    
+    # --- Check 4: more than one absorbing event (2 or 3) ---
+    if (sum(post %in% c(2, 3)) > 1) {
       issues[[length(issues) + 1]] <- data.frame(
         fish_id = id,
-        row     = i,
-        type    = "multiple_mortalities",
-        detail  = paste(post, collapse = ",")
+        row = i,
+        type = "multiple_absorbing_events",
+        detail = paste(post, collapse = ",")
       )
     }
   }
@@ -256,10 +273,8 @@ screen_det_histories <- function(det_mat, fish_ids = rownames(det_mat)) {
 }
 
 
-
-## Generate spatially explicit detection history consisting of binary detection
-# histories with each encounter representing a distinct array. Encounter order
-# varies among stocks so that off route encounters occur before en route
+## Generate temporally explicit detection history consisting of binary detection
+# histories
 det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
   # define detections
   det_dat2 <- det_dat1 %>%
@@ -308,14 +323,19 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
   
   # Mask values after exit observed (i.e. first "2")
   for (i in 1:nrow(det_mat)) {
+    
+    # Set the harvest bin to 3 (confirmed mortality, absorbing state distinct
+    # from 2 = live exit) before masking downstream occasions
+    if (!is.na(harvest_bin_vec[i])) {
+      det_mat[i, harvest_bin_vec[i]] <- 3
+    }
+    
     for (j in 2:ncol(det_mat)) {
-      if (det_mat[i, j - 1] == 2 | det_mat[i, j - 1] == -1) {
+      # Cascade -1 mask after any absorbing event (live exit=2, harvest=3) or
+      # structural absence (-1)
+      if (det_mat[i, j - 1] %in% c(2, 3, -1)) {
         det_mat[i, j] <- -1
-      } else if (!is.na(harvest_bin_vec[i]) && (j - 1) >= harvest_bin_vec[i]) {
-        # censor bins after harvest occasion (harvest bin itself kept as-is)
-        det_mat[i, j] <- -1
-      } else if (i == which(det_dat_wide$fish == "msf_01")){
-        # censor fish that was apparent tagging mortality
+      } else if (i == which(det_dat_wide$fish == "msf_01")) {
         det_mat[i, j] <- -1
       }
     }
@@ -345,10 +365,11 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
                  hook_inj, hndl_inj),
         by = "fish"
       ) %>% 
-      # add single detection of individual detected over multiple weeks on Beecher array
-      # (assumed tagging mortality)
+      # add single detection of individual detected over multiple weeks on 
+      # Beecher array (assumed tagging mortality)
       mutate(
-        det_day1 = ifelse(fish == "msf_01", 1, det_day1)
+        det_day1 = ifelse(fish == "msf_01", 3, det_day1),
+        marine_harvest = det_dat_wide$marine_harvest
       )
   } else {
     dum
@@ -369,5 +390,3 @@ saveRDS(
     "data", "detections_matrix_list.rds"
   )
 )
-
-

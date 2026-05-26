@@ -126,8 +126,8 @@ stan_data <- list(
 
 
 # set up dirs
-mod_name <- "v3.6"
-file_name <- "v3.6_50day"
+mod_name <- "v3.7"
+file_name <- "v3.7_50day"
 
 model_file <- here::here(
   "stan", 
@@ -147,15 +147,6 @@ fit <- mod$sample(
   iter_warmup = 750,
   iter_sampling = 1250,
   seed = 123
-)
-saveRDS(
-  fit,
-  here::here("data", "model_fits",
-             paste("fit_", file_name, ".rds", sep = ""))
-)
-fit <- readRDS(
-  here::here("data", "model_fits",
-             paste("fit_", file_name, ".rds", sep = ""))
 )
 
 # save draws
@@ -185,13 +176,12 @@ diags <- fit$summary(
   variables = main_params,  c("rhat", "ess_bulk", "ess_tail")
   )
 diags %>% 
-  filter(rhat > 1.01)
-diags %>% 
-  filter(ess_bulk < 1000 | ess_tail < 1000)
+  filter(ess_bulk < 1000 | ess_tail < 1000 | rhat > 1.01)
 
 
 ## POSTERIOR PREDICTIVE CHECK --------------------------------------------------
 
+## UPDATE TO FILTER KNOWN HARVEST
 
 # focus on detection rate (ie. 1 and 2 vs 0 in yrep, excluding -1)
 yrep_draws <- subset_draws(draws, variable = c("y_rep")) %>% 
@@ -356,8 +346,7 @@ p_calcs <- array(NA, dim = c(nrow(draws_p), n_yr_proj, n_occ_minus_1))
 for (j in 1:n_yr_proj) {
   for (t in 1:n_occ_minus_1) {
     col_name <- paste0("alpha_yr_proj_t_p[", j, ",", t, "]")
-    logit_p <- alpha_p_draws + draws_p[, col_name]
-    p_calcs[, j, t] <- plogis(logit_p)
+    p_calcs[, j, t] <- alpha_p_draws + draws_p[, col_name]
   }
 }
 
@@ -376,9 +365,9 @@ for (i in 1:nrow(p_summary)) {
   j <- p_summary$yr_proj[i]
   t <- p_summary$occasion[i] - 1  # Convert back to index
   
-  p_summary$median[i] <- median(p_calcs[, j, t])
-  p_summary$lower_90[i] <- quantile(p_calcs[, j, t], 0.05)
-  p_summary$upper_90[i] <- quantile(p_calcs[, j, t], 0.95)
+  p_summary$median[i] <- plogis(median(p_calcs[, j, t]))
+  p_summary$lower_90[i] <- plogis(quantile(p_calcs[, j, t], 0.05))
+  p_summary$upper_90[i] <- plogis(quantile(p_calcs[, j, t], 0.95))
 }
 p_summary$occasion <- factor(
   p_summary$occasion,
@@ -415,8 +404,7 @@ n_occ_minus_1 <- stan_data$n_occasions - 1
 phi_calcs <- matrix(NA, nrow = nrow(draws_phi), ncol = n_occ_minus_1)
 for (t in 1:n_occ_minus_1) {
   col_name <- paste0("alpha_t_phi[", t, "]")
-  logit_phi <- alpha_phi_draws + draws_phi[, col_name]
-  phi_calcs[, t] <- plogis(logit_phi)
+  phi_calcs[, t] <- alpha_phi_draws + draws_phi[, col_name]
 }
 
 phi_summary <- expand.grid(
@@ -431,9 +419,9 @@ phi_summary <- expand.grid(
 for (i in 1:nrow(phi_summary)) {
   t <- phi_summary$occasion[i] - 1  # Convert back to index
   
-  phi_summary$median[i] <- median(phi_calcs[, t])
-  phi_summary$lower_90[i] <- quantile(phi_calcs[, t], 0.05)
-  phi_summary$upper_90[i] <- quantile(phi_calcs[, t], 0.95)
+  phi_summary$median[i] <- plogis(median(phi_calcs[, t]))
+  phi_summary$lower_90[i] <- plogis(quantile(phi_calcs[, t], 0.05))
+  phi_summary$upper_90[i] <- plogis(quantile(phi_calcs[, t], 0.95))
 }
 phi_summary$occasion <- factor(
   phi_summary$occasion,
@@ -462,12 +450,12 @@ cum_surv_calcs <- matrix(1, nrow = n_draws, ncol = n_occ_minus_1 + 1)
 
 for (draw in 1:n_draws) {
   # Cumulative product of interval survivals
-  cum_surv_calcs[draw, 2:(n_occ_minus_1 + 1)] <- cumprod(phi_calcs[draw, ])
+  cum_surv_calcs[draw, 2:(n_occ_minus_1 + 1)] <- cumprod(plogis(phi_calcs[draw, ]))
 }
 
 cum_surv_calcs <- cbind(
   rep(1, n_draws),  # Occasion 1: all alive
-  t(apply(phi_calcs, 1, cumprod))  # Cumulative product for each draw
+  t(apply(plogis(phi_calcs), 1, cumprod))  # Cumulative product for each draw
 )
 
 # for 25 day matrix
@@ -568,8 +556,7 @@ new_fl_seq <- seq(-2.3, 2.4, length = 100)
 
 phi_calcs_fl <- matrix(NA, nrow = nrow(draws_phi_fl), ncol = length(new_fl_seq))
 for (i in seq_along(new_fl_seq)) {
-  logit_phi <- alpha_phi_draws + beta_fl_draws * new_fl_seq[i]
-  phi_calcs_fl[, i] <- plogis(logit_phi)
+  phi_calcs_fl[, i] <- alpha_phi_draws + beta_fl_draws * new_fl_seq[i]
 }
 
 phi_summary_fl <- data.frame(
@@ -583,9 +570,9 @@ phi_summary_fl <- data.frame(
   ) 
 
 for (i in 1:nrow(phi_summary_fl)) {
-  phi_summary_fl$median[i] <- median(phi_calcs_fl[, i])
-  phi_summary_fl$lower_90[i] <- quantile(phi_calcs_fl[, i], 0.05)
-  phi_summary_fl$upper_90[i] <- quantile(phi_calcs_fl[, i], 0.95)
+  phi_summary_fl$median[i] <- plogis(median(phi_calcs_fl[, i]))
+  phi_summary_fl$lower_90[i] <- plogis(quantile(phi_calcs_fl[, i], 0.05))
+  phi_summary_fl$upper_90[i] <- plogis(quantile(phi_calcs_fl[, i], 0.95))
 }
 
 phi_fl <- ggplot(phi_summary_fl, aes(x = fl, y = median)) +
@@ -618,8 +605,7 @@ phi_calcs_day <- matrix(
   NA, nrow = nrow(draws_phi_day), ncol = length(new_day_seq)
   )
 for (i in seq_along(new_day_seq)) {
-  logit_phi <- alpha_phi_draws + beta_day_draws * new_day_seq[i]
-  phi_calcs_day[, i] <- plogis(logit_phi)
+  phi_calcs_day[, i] <- alpha_phi_draws + beta_day_draws * new_day_seq[i]
 }
 
 phi_summary_day <- data.frame(
@@ -633,9 +619,9 @@ phi_summary_day <- data.frame(
   ) 
 
 for (i in 1:nrow(phi_summary_day)) {
-  phi_summary_day$median[i] <- median(phi_calcs_day[, i])
-  phi_summary_day$lower_90[i] <- quantile(phi_calcs_day[, i], 0.05)
-  phi_summary_day$upper_90[i] <- quantile(phi_calcs_day[, i], 0.95)
+  phi_summary_day$median[i] <- plogis(median(phi_calcs_day[, i]))
+  phi_summary_day$lower_90[i] <- plogis(quantile(phi_calcs_day[, i], 0.05))
+  phi_summary_day$upper_90[i] <- plogis(quantile(phi_calcs_day[, i], 0.95))
 }
 
 phi_date <- ggplot(phi_summary_day, aes(x = yday, y = median)) +
@@ -683,16 +669,13 @@ for (inj in 1:n_injury) {
     cum_delta <- rowSums(as.matrix(delta_draws[, 1:(inj - 1), drop = FALSE]))
   }
   
-  logit_hndl_phi <- alpha_phi_draws + beta_hndl_injury_draws * cum_delta
-  phi_calcs_hndl_injury[, inj] <- plogis(logit_hndl_phi)
-  
-  logit_hook_phi <- alpha_phi_draws + beta_hook_injury_draws * cum_delta
-  phi_calcs_hook_injury[, inj] <- plogis(logit_hook_phi)
-  
+  phi_calcs_hndl_injury[, inj] <- alpha_phi_draws + beta_hndl_injury_draws * cum_delta
+
+  phi_calcs_hook_injury[, inj] <- alpha_phi_draws + beta_hook_injury_draws * cum_delta
+
   # total additive injury effect
-  logit_phi <- alpha_phi_draws + beta_hook_injury_draws * cum_delta +
+  phi_calcs_injury[, inj] <- alpha_phi_draws + beta_hook_injury_draws * cum_delta +
     beta_hndl_injury_draws * cum_delta
-  phi_calcs_injury[, inj] <- plogis(logit_phi)
 }
 
 # Summarize across injury levels
@@ -710,15 +693,15 @@ phi_summary_injury <- data.frame(
   )
 
 for (i in 1:n_injury) {
-  phi_summary_injury$hook_median[i] <- median(phi_calcs_hook_injury[, i])
-  phi_summary_injury$hook_lower_90[i] <- quantile(phi_calcs_hook_injury[, i], 0.05)
-  phi_summary_injury$hook_upper_90[i] <- quantile(phi_calcs_hook_injury[, i], 0.95)
-  phi_summary_injury$hndl_median[i] <- median(phi_calcs_hndl_injury[, i])
-  phi_summary_injury$hndl_lower_90[i] <- quantile(phi_calcs_hndl_injury[, i], 0.05)
-  phi_summary_injury$hndl_upper_90[i] <- quantile(phi_calcs_hndl_injury[, i], 0.95)
-  phi_summary_injury$total_median[i] <- median(phi_calcs_injury[, i])
-  phi_summary_injury$total_lower_90[i] <- quantile(phi_calcs_injury[, i], 0.05)
-  phi_summary_injury$total_upper_90[i] <- quantile(phi_calcs_injury[, i], 0.95)
+  phi_summary_injury$hook_median[i] <- plogis(median(phi_calcs_hook_injury[, i]))
+  phi_summary_injury$hook_lower_90[i] <- plogis(quantile(phi_calcs_hook_injury[, i], 0.05))
+  phi_summary_injury$hook_upper_90[i] <- plogis(quantile(phi_calcs_hook_injury[, i], 0.95))
+  phi_summary_injury$hndl_median[i] <- plogis(median(phi_calcs_hndl_injury[, i]))
+  phi_summary_injury$hndl_lower_90[i] <- plogis(quantile(phi_calcs_hndl_injury[, i], 0.05))
+  phi_summary_injury$hndl_upper_90[i] <- plogis(quantile(phi_calcs_hndl_injury[, i], 0.95))
+  phi_summary_injury$total_median[i] <- plogis(median(phi_calcs_injury[, i]))
+  phi_summary_injury$total_lower_90[i] <- plogis(quantile(phi_calcs_injury[, i], 0.05))
+  phi_summary_injury$total_upper_90[i] <- plogis(quantile(phi_calcs_injury[, i], 0.95))
 }
 
 phi_summary_inj_long <- phi_summary_injury %>% 
@@ -809,10 +792,9 @@ n_draws <- nrow(draws_psi)
 psi_calcs <- matrix(NA, nrow = n_draws, ncol = n_occ_minus_1)
 
 for (t in 1:n_occ_minus_1) {
-  logit_psi <- alpha_psi_draws + 
+  psi_calcs[, t] <- alpha_psi_draws + 
     alpha_t_psi_draws[, t] #+
     # beta_t_psi_draws * t_index[t]
-  psi_calcs[, t] <- plogis(logit_psi)
 }
 
 # Summarize across detection events
@@ -827,9 +809,9 @@ psi_summary <- data.frame(
   )
 
 for (i in 1:n_occ_minus_1) {
-  psi_summary$median[i] <- median(psi_calcs[, i])
-  psi_summary$lower_90[i] <- quantile(psi_calcs[, i], 0.05)
-  psi_summary$upper_90[i] <- quantile(psi_calcs[, i], 0.95)
+  psi_summary$median[i] <- plogis(median(psi_calcs[, i]))
+  psi_summary$lower_90[i] <- plogis(quantile(psi_calcs[, i], 0.05))
+  psi_summary$upper_90[i] <- plogis(quantile(psi_calcs[, i], 0.95))
 }
 
 psi_summary$occasion <- factor(
@@ -859,8 +841,8 @@ alpha_psi_draws <- as.vector(draws_psi_sg[, "alpha_psi"])
 beta_sg_psi_draws <- as.vector(draws_psi_sg[, "beta_sg_terminal_psi"])
 
 psi_calcs_sg <- matrix(NA, nrow = n_draws, ncol = 2)
-psi_calcs_sg[, 1] <- plogis(alpha_psi_draws)
-psi_calcs_sg[, 2] <- plogis(alpha_psi_draws + beta_sg_psi_draws)
+psi_calcs_sg[, 1] <- alpha_psi_draws
+psi_calcs_sg[, 2] <- alpha_psi_draws + beta_sg_psi_draws
 
 psi_summary_sg <- data.frame(
   sg_terminal_det = c("low", "high") 
@@ -872,9 +854,9 @@ psi_summary_sg <- data.frame(
   )
 
 for (i in 1:2) {
-  psi_summary_sg$median[i] <- median(psi_calcs_sg[, i])
-  psi_summary_sg$lower_90[i] <- quantile(psi_calcs_sg[, i], 0.05)
-  psi_summary_sg$upper_90[i] <- quantile(psi_calcs_sg[, i], 0.95)
+  psi_summary_sg$median[i] <- plogis(median(psi_calcs_sg[, i]))
+  psi_summary_sg$lower_90[i] <- plogis(quantile(psi_calcs_sg[, i], 0.05))
+  psi_summary_sg$upper_90[i] <- plogis(quantile(psi_calcs_sg[, i], 0.95))
 }
 
 psi_sg_beta <- ggplot(psi_summary_sg, aes(x = sg_terminal_det, y = median)) +
@@ -902,8 +884,7 @@ psi_calcs_day <- matrix(
   NA, nrow = nrow(draws_psi_day), ncol = length(new_day_seq)
 )
 for (i in seq_along(new_day_seq)) {
-  logit_psi <- alpha_psi_draws + beta_day_draws * new_day_seq[i]
-  psi_calcs_day[, i] <- plogis(logit_psi)
+  psi_calcs_day[, i] <- alpha_psi_draws + beta_day_draws * new_day_seq[i]
 }
 
 psi_summary_day <- data.frame(
@@ -917,9 +898,9 @@ psi_summary_day <- data.frame(
   ) 
 
 for (i in 1:nrow(psi_summary_day)) {
-  psi_summary_day$median[i] <- median(psi_calcs_day[, i])
-  psi_summary_day$lower_90[i] <- quantile(psi_calcs_day[, i], 0.05)
-  psi_summary_day$upper_90[i] <- quantile(psi_calcs_day[, i], 0.95)
+  psi_summary_day$median[i] <- plogis(median(psi_calcs_day[, i]))
+  psi_summary_day$lower_90[i] <- plogis(quantile(psi_calcs_day[, i], 0.05))
+  psi_summary_day$upper_90[i] <- plogis(quantile(psi_calcs_day[, i], 0.95))
 }
 
 psi_day <- ggplot(psi_summary_day, aes(x = yday, y = median)) +
@@ -943,8 +924,7 @@ n_yr_proj <- stan_data$n_yr_proj
 psi_calcs_yp <- matrix(NA, nrow = nrow(draws_psi_yp), ncol = n_yr_proj)
 for (i in 1:n_yr_proj) {
   col_name <- paste0("alpha_yr_proj_psi[", i, "]")
-  logit_psi <- draws_psi_yp[, col_name] + alpha_psi_draws
-  psi_calcs_yp[, i] <- plogis(logit_psi)
+  psi_calcs_yp[, i] <- draws_psi_yp[, col_name] + alpha_psi_draws
 }
 
 psi_summary_yp <- data.frame(
@@ -958,9 +938,9 @@ psi_summary_yp <- data.frame(
   left_join(., yp_key, by = "yr_proj")
 
 for (i in 1:nrow(psi_summary_yp)) {
-  psi_summary_yp$median[i] <- median(psi_calcs_yp[, i])
-  psi_summary_yp$lower_90[i] <- quantile(psi_calcs_yp[, i], 0.05)
-  psi_summary_yp$upper_90[i] <- quantile(psi_calcs_yp[, i], 0.95)
+  psi_summary_yp$median[i] <- plogis(median(psi_calcs_yp[, i]))
+  psi_summary_yp$lower_90[i] <- plogis(quantile(psi_calcs_yp[, i], 0.05))
+  psi_summary_yp$upper_90[i] <- plogis(quantile(psi_calcs_yp[, i], 0.95))
 }
 
 psi_yp <- ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +

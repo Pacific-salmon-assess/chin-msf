@@ -21,10 +21,6 @@ det_mat_list <- readRDS(
 ## import biological data
 det_mat <- det_mat_list$det_mat_50 
 det_dat <- det_mat %>% 
-  # for now exclude Bamfield due to missing detections
-  filter(
-    !project %in% c("cr-bam")
-  ) %>% 
   mutate(
     project = ifelse(project == "cr", "cr-di", project),
     year_project = paste(year, project, sep = "_") %>% 
@@ -73,6 +69,28 @@ det_dat_long <- det_dat %>%
 ggplot(det_dat_long, aes(x = interval, fill = as.factor(obs))) +
   geom_bar(position = "fill") +
   facet_wrap(~ project) +
+  scale_y_continuous(labels = scales::percent) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    )
+  )
+
+ggplot(det_dat, aes(x = project, fill = as.factor(hook_inj))) +
+  geom_bar(position = "fill") +
+  scale_y_continuous(labels = scales::percent) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    )
+  )
+
+ggplot(det_dat, aes(x = project, fill = as.factor(hndl_inj))) +
+  geom_bar(position = "fill") +
   scale_y_continuous(labels = scales::percent) +
   theme_minimal() +
   theme(

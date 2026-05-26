@@ -58,112 +58,6 @@ dat <- readRDS(
 ## DETECTIONS DATA -------------------------------------------------------------
 
 
-# UBC recaptures (necessary to filter out duplicate detections)
-# ubc_recap <- readRDS(
-#   here::here(
-#     "data", "ubc", "clean_psl_tag_recaptures.RDS"
-#   )
-# )
-# 
-# ubc_rec1 <- readRDS(
-#   here::here(
-#     "data", "ubc", "novel_bute.RDS"
-#   )
-# )
-# ubc_rec2 <- readRDS(
-#   here::here(
-#     "data", "ubc", "novel_barkley.RDS"
-#   )
-# )
-# 
-# # detections from UBC projects in Port Renfrew, Bute Inlet, and Discovery Islands
-# dets_ubc1 <- readRDS(
-#   here::here(
-#     "data", "ubc", "psl_bute_dets.RDS"
-#   )
-# ) %>% 
-#   rename(acoustic = tag_id) %>%
-#   # evidence of duplicate detections (same tag, receiver, location and timestamp);
-#   # id and remove
-#   group_by(acoustic, receiver_sn, date = datecollected, longitude, latitude) %>%
-#   mutate(new_id = row_number()) %>% 
-#   filter(new_id == 1,
-#          # remove here and add in subsequently 
-#          !receiver == "release") %>% 
-#   ungroup() %>% 
-#   left_join(
-#     ., 
-#     dat %>% select(fish, acoustic, release_date = date, project), 
-#     by = "acoustic",
-#     relationship = "many-to-many"
-#   ) %>%
-#   left_join(
-#     ., ubc_recap %>% select(fish, harvest_date), by = "fish"
-#   ) %>% 
-#   # some tags redeployed, filter and remove if deployment date after detection
-#   # date filter and remove
-#   mutate(
-#     drop = case_when(
-#       date < release_date ~ "yes",
-#       date > harvest_date ~ "yes",
-#       TRUE ~ "no"
-#       ),
-#     marine = case_when(
-#       latitude > 49 & longitude > -123.25 ~ "no", # fraser
-#       latitude > 48.7 & latitude < 48.8 & longitude > -123.7 & 
-#         longitude < -123.62 ~ "no", #cowichan
-#       latitude > 48.5 & latitude < 49 & longitude < -124 & 
-#         longitude > -124.4 ~ "no", #cowichan
-#       TRUE ~ "yes"
-#     )
-#   ) %>% 
-#   filter(
-#     drop == "no"
-#   )
-# 
-# 
-# # add release and recapture info to UBC detections
-# rel_dum <- dat %>% 
-#   filter(
-#     project %in% c("cr", "cr-bute", "cr-jdf")
-#   ) %>% 
-#   mutate(
-#     receiver_sn = "release",
-#     station_name = NA,
-#     marine = "yes"
-#   ) %>% 
-#   select(
-#     fish, acoustic, receiver_sn, date_time = release_time, latitude,
-#     longitude, station_name, marine
-#   )
-# recap_dum <- ubc_recap %>% 
-#   filter(fish %in% rel_dum$fish) %>% 
-#   mutate(
-#     receiver_sn = "caught",
-#     station_name = NA,
-#     marine = ifelse(in_river == "yes", "no", "yes"),
-#     latitude = NaN,
-#     longitude = NaN
-#   ) %>% 
-#   select(
-#     fish, acoustic, receiver_sn, date_time = harvest_date, latitude,
-#     longitude, station_name, marine
-#   )
-# 
-# dets_ubc <- list(
-#   dets_ubc1 %>% 
-#     mutate(receiver_sn = as.character(receiver_sn)) %>% 
-#     select(
-#       fish, acoustic, receiver_sn, date_time = date, latitude, longitude, 
-#       station_name = receiver_group, marine
-#     ),
-#   rel_dum,
-#   recap_dum
-# ) %>% 
-#   bind_rows() %>% 
-#   arrange(fish, acoustic, date_time)
-
-
 # detections from UBC projects 
 # Port Renfrew (cr-jdf), Bute Inlet (cr-bute), Discovery Islands (cr),  
 # Barkeley (cr-bam), and Sooke (cr-psc)
@@ -194,20 +88,6 @@ dets_dfo <- dets_dfo1 %>%
     # array; TRUNCATED VERSION ADDED BACK IN BELOW 
     !(vemco_code == "62101_2024" & receiver != "release")
   ) 
-
-
-# update release time for UBC fish to reflect release time in detections 
-# new_release <- dets_ubc %>% 
-#   filter(
-#     receiver == "release"
-#   ) %>% 
-#   select(
-#     vemco_code, new_release_time = date_time
-#   ) %>% 
-#   group_by(vemco_code) %>% 
-#   tally() %>% 
-#   filter(n > 1)
-
 
 # combine detections and add region classifiers to ID terminal locations
 det_dat1 <- rbind(dets_dfo, dets_ubc) %>% 

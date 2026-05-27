@@ -20,7 +20,11 @@ det_mat_list <- readRDS(
 
 ## import biological data
 det_mat <- det_mat_list$det_mat_50 
-det_dat <- det_mat %>% 
+det_dat <- det_mat  %>% 
+  filter(
+    !project == "cr-jdf"
+  ) %>% 
+  droplevels() %>% 
   mutate(
     project = ifelse(project == "cr", "cr-di", project),
     year_project = paste(year, project, sep = "_") %>% 
@@ -127,7 +131,7 @@ stan_data <- list(
 
 # set up dirs
 mod_name <- "v3.7"
-file_name <- "v3.7_50day"
+file_name <- "v3.7_50day_noJDF"
 
 model_file <- here::here(
   "stan", 
@@ -138,7 +142,7 @@ fig_dir <- here::here("figs", paste0("cjs_", file_name))
 if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
 
 
-mod <- cmdstan_model(model_file)
+mod <- cmdstan_model(model_file, force_recompile = TRUE)
 
 fit <- mod$sample(
   data = stan_data,

@@ -127,6 +127,10 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
     ),
     terminal = case_when(
       region == "in_river" ~ "yes",
+      # define all marine Barkley Sound stations landward of Lonetree/Cous as
+      # terminal based on heavy commercial harvest pressure
+      station_name %in% c("Cous", "Fueldock", "Harbour_Quay", "HQ", "Lonetree",
+      "LT") ~ "yes",
       region == "puget" & latitude < 47.8 & stock_group == "S_Puget" ~ "yes",
       TRUE ~ "no"
     ),
@@ -175,13 +179,12 @@ dd_locs <- det_dat1 %>%
 
 base_map +
   geom_point(
-    data = dd_locs %>% filter(region %in% c("wcvi"),
-                              latitude > 49.1 & latitude < 49.4),
+    data = dd_locs %>% filter(region == "wcvi", latitude > 49.15),
     aes(x = longitude, y = latitude,
         color = station_name
         )
   ) +
-  coord_sf(xlim = c(-125.25, -124.5), ylim = c(49., 49.5)) +
+  coord_sf(xlim = c(-125.25, -124.5), ylim = c(49.1, 49.5)) +
   # coord_sf(xlim = c(-128.5, -122), ylim = c(46, 51)) +
   ggsidekick::theme_sleek()
 
@@ -368,8 +371,7 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
       # add single detection of individual detected over multiple weeks on 
       # Beecher array (assumed tagging mortality)
       mutate(
-        det_day1 = ifelse(fish == "msf_01", 3, det_day1),
-        marine_harvest = det_dat_wide$marine_harvest
+        det_day1 = ifelse(fish == "msf_01", 3, det_day1)
       )
   } else {
     dum

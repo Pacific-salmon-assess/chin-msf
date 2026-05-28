@@ -26,13 +26,15 @@ det_dat <- det_mat  %>%
   ) %>% 
   droplevels() %>% 
   mutate(
-    project = ifelse(project == "cr", "cr-di", project),
+    project = ifelse(project == "cr", "cr-di", project) %>% 
+      as.factor(),
     year_project = paste(year, project, sep = "_") %>% 
       as.factor(),
     yday_z = scale(yday) %>%
       as.numeric(),
     fl_z = scale(fl) %>% 
       as.numeric(),
+    project_n = as.numeric(project),
     year_project_n = as.numeric(year_project),
     fish_n = row_number(),
     # define individuals with high probability of observing terminal detection
@@ -46,7 +48,7 @@ det_dat <- det_mat  %>%
   )
 
 yp_key <- det_dat %>% 
-  select(year, project, year_project, yr_proj = year_project_n) %>% 
+  select(year, project, project_n, year_project, yr_proj = year_project_n) %>% 
   arrange(year, project) %>% 
   distinct()
 
@@ -119,6 +121,8 @@ stan_data <- list(
   n_occasions = ncol(y),
   n_yr_proj = length(unique(det_dat$year_project_n)),
   yr_proj = det_dat$year_project_n,
+  n_proj = length(unique(det_dat$project_n)),
+  proj = det_dat$project_n,
   tag_date_z = det_dat$yday_z,
   fl_z = det_dat$fl_z,
   n_injury = length(unique(det_dat$hook_inj)),
@@ -130,8 +134,8 @@ stan_data <- list(
 
 
 # set up dirs
-mod_name <- "v3.7"
-file_name <- "v3.7_50day_noJDF"
+mod_name <- "v3.8"
+file_name <- "v3.8_50day_noJDF"
 
 model_file <- here::here(
   "stan", 
@@ -142,7 +146,7 @@ fig_dir <- here::here("figs", paste0("cjs_", file_name))
 if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
 
 
-mod <- cmdstan_model(model_file, force_recompile = TRUE)
+mod <- cmdstan_model(model_file)
 
 fit <- mod$sample(
   data = stan_data,
@@ -172,7 +176,10 @@ main_params <- c(
   "beta_date_phi", "beta_fl_phi", 
   "beta_hook_injury_phi", "beta_hndl_injury_phi", "delta",
   "alpha_p", "alpha_yr_proj_t_p",
-  "alpha_psi", "alpha_t_psi_z", "sigma_alpha_t_psi",
+  "alpha_psi", 
+  "alpha_proj_t_psi_z", "sigma_alpha_proj_t_psi",
+  "alpha_yr_proj_psi_z", "sigma_alpha_yr_proj_psi",
+  # "alpha_t_psi_z", "sigma_alpha_t_psi",
   "beta_date_psi", "beta_sg_terminal_psi"
 )
 
@@ -185,7 +192,6 @@ diags %>%
 
 ## POSTERIOR PREDICTIVE CHECK --------------------------------------------------
 
-## UPDATE TO FILTER KNOWN HARVEST
 
 # focus on detection rate (ie. 1 and 2 vs 0 in yrep, excluding -1)
 yrep_draws <- subset_draws(draws, variable = c("y_rep")) %>% 
@@ -210,11 +216,10 @@ yrep_long <- yrep_draws %>%
   )
 
 
-## as above but focus on different outcomes to determine where deviations occur
 ppc_outcomes <- yrep_long %>%
   # this filter conditions on individuals that were actually observed and should
   # result in closer match between ppc and obs
-  filter(obs != -1, y_rep != -1) %>%
+  filter(obs != 3, obs != -1, y_rep != -1) %>%
   # this filter generates data independent of which individuals were actually
   # observed (i.e. does model create reasonable data)
   # filter(y_rep != -1) %>%
@@ -242,7 +247,7 @@ ppc_outcomes <- yrep_long %>%
 
 # Observed outcome rates
 obs_outcomes <- det_dat_long %>%
-  filter(obs != -1) %>%
+  filter(obs != 3, obs != -1) %>%
   group_by(year_project, interval_n) %>%
   summarise(
     det_in_system = mean(obs == 1),
@@ -548,17 +553,11 @@ dev.off()
 
 
 ## size effects 
-draws_phi_fl <- subset_draws(
-  draws, 
-  variables = c("alpha_phi", "beta_fl_phi")
-)
-
-
-alpha_phi_draws <- as.vector(draws_phi_fl[, "alpha_phi"])
-beta_fl_draws <- as.vector(draws_phi_fl[ , "beta_fl_phi"])
+alpha_phi_draws <- as.vector(draws[, "alpha_phi"])
+beta_fl_draws <- as.vector(draws[ , "beta_fl_phi"])
 new_fl_seq <- seq(-2.3, 2.4, length = 100)
 
-phi_calcs_fl <- matrix(NA, nrow = nrow(draws_phi_fl), ncol = length(new_fl_seq))
+phi_calcs_fl <- matrix(NA, nrow = nrow(draws), ncol = length(new_fl_seq))
 for (i in seq_along(new_fl_seq)) {
   phi_calcs_fl[, i] <- alpha_phi_draws + beta_fl_draws * new_fl_seq[i]
 }
@@ -596,17 +595,12 @@ dev.off()
 
 
 ## date effects 
-draws_phi_day <- subset_draws(
-  draws, 
-  variables = c("alpha_phi", "beta_date_phi")
-)
-
-alpha_phi_draws <- as.vector(draws_phi_day[, "alpha_phi"])
-beta_day_draws <- as.vector(draws_phi_day[ , "beta_date_phi"])
+alpha_phi_draws <- as.vector(draws[, "alpha_phi"])
+beta_day_draws <- as.vector(draws[ , "beta_date_phi"])
 new_day_seq <- seq(-2.3, 3.05, length = 100)
 
 phi_calcs_day <- matrix(
-  NA, nrow = nrow(draws_phi_day), ncol = length(new_day_seq)
+  NA, nrow = nrow(draws), ncol = length(new_day_seq)
   )
 for (i in seq_along(new_day_seq)) {
   phi_calcs_day[, i] <- alpha_phi_draws + beta_day_draws * new_day_seq[i]
@@ -644,22 +638,16 @@ dev.off()
 
 
 ## injury effects
-draws_phi_injury <- subset_draws(
-  draws, 
-  variables = c("alpha_phi", "beta_hook_injury_phi", "beta_hndl_injury_phi",
-                "delta")
-)
-
-alpha_phi_draws <- as.vector(draws_phi_injury[, "alpha_phi"])
-beta_hook_injury_draws <- as.vector(draws_phi_injury[, "beta_hook_injury_phi"])
-beta_hndl_injury_draws <- as.vector(draws_phi_injury[, "beta_hndl_injury_phi"])
+alpha_phi_draws <- as.vector(draws[, "alpha_phi"])
+beta_hook_injury_draws <- as.vector(draws[, "beta_hook_injury_phi"])
+beta_hndl_injury_draws <- as.vector(draws[, "beta_hndl_injury_phi"])
 n_injury <- stan_data$n_injury
-delta_draws <- draws_phi_injury[, grepl("delta\\[", colnames(draws_phi_injury))]
+delta_draws <- draws[, grepl("delta\\[", colnames(draws))]
 
 # Calculate cumulative injury effect for each injury level
 # Recreate delta_inj transformation: delta_inj = append_row(0, delta)
 # NOTE: assumed to be shared between hook/hndl
-n_draws <- nrow(draws_phi_injury)
+n_draws <- nrow(draws)
 phi_calcs_hndl_injury <- matrix(NA, nrow = n_draws, ncol = n_injury)
 phi_calcs_hook_injury <- matrix(NA, nrow = n_draws, ncol = n_injury)
 phi_calcs_injury <- matrix(NA, nrow = n_draws, ncol = n_injury)
@@ -773,76 +761,66 @@ dev.off()
 
 ## EXIT PROBABILITY ------------------------------------------------------------
 
-# how does exit probability vary among events
-draws_psi <- subset_draws(
-  draws, 
-  variables = c("alpha_psi", #"beta_t_psi",
-                "alpha_t_psi")
-)
+# Extract global intercept
+alpha_psi_draws <- as.vector(draws[, "alpha_psi"])
 
-
-alpha_psi_draws <- as.vector(draws_psi[, "alpha_psi"])
-# beta_t_psi_draws <- as.vector(draws_psi[, "beta_t_psi"])
-
-# Extract time-specific random effects
+# Extract project-time random effects: alpha_proj_t_psi[proj, t]
 n_occ_minus_1 <- stan_data$n_occasions - 1
-alpha_t_psi_draws <- draws_psi[, grepl("alpha_t_psi\\[", colnames(draws_psi))]
+n_proj <- stan_data$n_proj  # adjust to match your stan_data list name
 
-# Calculate t_index (centered time index from transformed data)
-# t_index <- 1:n_occ_minus_1 - (n_occ_minus_1 + 1) / 2.0
+alpha_proj_t_psi_draws <- draws[, grepl("alpha_proj_t_psi\\[", colnames(draws))]
 
-# Calculate exit probability for each time period
-n_draws <- nrow(draws_psi)
-psi_calcs <- matrix(NA, nrow = n_draws, ncol = n_occ_minus_1)
+n_draws <- nrow(draws)
 
-for (t in 1:n_occ_minus_1) {
-  psi_calcs[, t] <- alpha_psi_draws + 
-    alpha_t_psi_draws[, t] #+
-    # beta_t_psi_draws * t_index[t]
-}
-
-# Summarize across detection events
-psi_summary <- data.frame(
-  interval = 1:n_occ_minus_1,
-  occasion = 2:(n_occ_minus_1 + 1)  # Exit happens between occasions
-) %>%
+psi_calcs <- expand.grid(project_n = 1:n_proj, t = 1:n_occ_minus_1) %>%
+  as_tibble() %>%
   mutate(
-    median = NA,
-    lower_90 = NA,
-    upper_90 = NA
+    median   = NA_real_,
+    lower_90 = NA_real_,
+    upper_90 = NA_real_
   )
 
-for (i in 1:n_occ_minus_1) {
-  psi_summary$median[i] <- plogis(median(psi_calcs[, i]))
-  psi_summary$lower_90[i] <- plogis(quantile(psi_calcs[, i], 0.05))
-  psi_summary$upper_90[i] <- plogis(quantile(psi_calcs[, i], 0.95))
+for (row in seq_len(nrow(psi_calcs))) {
+  proj <- psi_calcs$project_n[row]
+  t <- psi_calcs$t[row]
+  
+  col_name <- paste0("alpha_proj_t_psi[", proj, ",", t, "]")
+  
+  logit_psi <- alpha_psi_draws + alpha_proj_t_psi_draws[, col_name]
+  
+  psi_calcs$median[row]   <- plogis(median(logit_psi))
+  psi_calcs$lower_90[row] <- plogis(quantile(logit_psi, 0.05))
+  psi_calcs$upper_90[row] <- plogis(quantile(logit_psi, 0.95))
 }
 
-psi_summary$occasion <- factor(
-  psi_summary$occasion,
+phi_summary$occasion <- factor(
+  phi_summary$occasion,
   labels = c(det_colnames[-1])
 )
 
-psi_t <- ggplot(psi_summary, aes(x = occasion, y = median)) +
+psi_calcs <- psi_calcs %>%
+  mutate(
+    occasion = factor(t + 1, labels = det_colnames[-1])  # t+1: exit happens between t and t+1
+  ) %>% 
+  left_join(., yp_key %>% select(project, project_n) %>% distinct(),
+            by = "project_n")
+
+psi_t <- ggplot(psi_calcs, aes(x = occasion, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
+  facet_wrap(~ project) +
   labs(
     x = "Detection Occasion",
     y = "Exit Probability"
-    ) +
+  ) +
   ggsidekick::theme_sleek() +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
 
 ## stock group effects
 # how does exit probability vary among events
-draws_psi_sg <- subset_draws(
-  draws, 
-  variables = c("alpha_psi", "beta_sg_terminal_psi")
-)
-
-alpha_psi_draws <- as.vector(draws_psi_sg[, "alpha_psi"])
-beta_sg_psi_draws <- as.vector(draws_psi_sg[, "beta_sg_terminal_psi"])
+alpha_psi_draws <- as.vector(draws[, "alpha_psi"])
+beta_sg_psi_draws <- as.vector(draws[, "beta_sg_terminal_psi"])
 
 psi_calcs_sg <- matrix(NA, nrow = n_draws, ncol = 2)
 psi_calcs_sg[, 1] <- alpha_psi_draws
@@ -875,17 +853,12 @@ psi_sg_beta <- ggplot(psi_summary_sg, aes(x = sg_terminal_det, y = median)) +
 
 
 ## date effects 
-draws_psi_day <- subset_draws(
-  draws, 
-  variables = c("alpha_psi", "beta_date_psi")
-)
-
-alpha_psi_draws <- as.vector(draws_psi_day[, "alpha_psi"])
-beta_day_draws <- as.vector(draws_psi_day[ , "beta_date_psi"])
+alpha_psi_draws <- as.vector(draws[, "alpha_psi"])
+beta_day_draws <- as.vector(draws[ , "beta_date_psi"])
 new_day_seq <- seq(-2.3, 3.05, length = 100)
 
 psi_calcs_day <- matrix(
-  NA, nrow = nrow(draws_psi_day), ncol = length(new_day_seq)
+  NA, nrow = nrow(draws), ncol = length(new_day_seq)
 )
 for (i in seq_along(new_day_seq)) {
   psi_calcs_day[, i] <- alpha_psi_draws + beta_day_draws * new_day_seq[i]
@@ -918,17 +891,12 @@ psi_day <- ggplot(psi_summary_day, aes(x = yday, y = median)) +
 
 
 ## project year random effects
-draws_psi_yp <- subset_draws(
-  draws, 
-  variables = c("alpha_psi", "alpha_yr_proj_psi")
-)
-alpha_psi_draws <- as.vector(draws_psi_yp[, "alpha_psi"])
 n_yr_proj <- stan_data$n_yr_proj
 
-psi_calcs_yp <- matrix(NA, nrow = nrow(draws_psi_yp), ncol = n_yr_proj)
+psi_calcs_yp <- matrix(NA, nrow = nrow(draws), ncol = n_yr_proj)
 for (i in 1:n_yr_proj) {
   col_name <- paste0("alpha_yr_proj_psi[", i, "]")
-  psi_calcs_yp[, i] <- draws_psi_yp[, col_name] + alpha_psi_draws
+  psi_calcs_yp[, i] <- draws[, col_name] 
 }
 
 psi_summary_yp <- data.frame(
@@ -942,9 +910,9 @@ psi_summary_yp <- data.frame(
   left_join(., yp_key, by = "yr_proj")
 
 for (i in 1:nrow(psi_summary_yp)) {
-  psi_summary_yp$median[i] <- plogis(median(psi_calcs_yp[, i]))
-  psi_summary_yp$lower_90[i] <- plogis(quantile(psi_calcs_yp[, i], 0.05))
-  psi_summary_yp$upper_90[i] <- plogis(quantile(psi_calcs_yp[, i], 0.95))
+  psi_summary_yp$median[i] <- median(psi_calcs_yp[, i])
+  psi_summary_yp$lower_90[i] <- quantile(psi_calcs_yp[, i], 0.05)
+  psi_summary_yp$upper_90[i] <- quantile(psi_calcs_yp[, i], 0.95)
 }
 
 psi_yp <- ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +
@@ -952,7 +920,7 @@ psi_yp <- ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +
   geom_point() +
   labs(
     x = "Year",
-    y = "Exit Probability",
+    y = "Logit Exit Probability Effect",
   ) +
   facet_wrap(~project, scales = "free_x") +
   ggsidekick::theme_sleek()
@@ -980,71 +948,70 @@ dev.off()
 
 
 ## Exit probability for final interval, all year/project groups, sg_terminal = low
-draws_psi_final <- subset_draws(
-  draws, 
-  variables = c("alpha_psi", "alpha_t_psi", "alpha_yr_proj_psi")
-)
-
-alpha_psi_draws   <- as.vector(draws_psi_final[, "alpha_psi"])
-# Final interval index = n_occ_minus_1 (last interval)
-t_final           <- n_occ_minus_1
-alpha_t_final_col <- paste0("alpha_t_psi[", t_final, "]")
-alpha_t_final_draws <- as.vector(draws_psi_final[, alpha_t_final_col])
-
-n_yr_proj <- stan_data$n_yr_proj
-
-psi_calcs_final <- matrix(NA, nrow = nrow(draws_psi_final), ncol = n_yr_proj)
-for (i in 1:n_yr_proj) {
-  col_name <- paste0("alpha_yr_proj_psi[", i, "]")
-  logit_psi <- alpha_psi_draws +
-    alpha_t_final_draws +               # final interval time deviation
-    as.vector(draws_psi_final[, col_name])  # yr_proj random effect
-  # sg_terminal = low: beta_sg_terminal_psi contribution omitted (= 0)
-  psi_calcs_final[, i] <- boot::inv.logit(logit_psi)
-}
-
-psi_summary_final <- data.frame(yr_proj = 1:n_yr_proj) %>%
-  mutate(
-    median    = NA,
-    lower_90  = NA,
-    upper_90  = NA
-  ) %>%
-  left_join(yp_key, by = "yr_proj")
-
-for (i in 1:n_yr_proj) {
-  psi_summary_final$median[i]   <- median(psi_calcs_final[, i])
-  psi_summary_final$lower_90[i] <- quantile(psi_calcs_final[, i], 0.05)
-  psi_summary_final$upper_90[i] <- quantile(psi_calcs_final[, i], 0.95)
-}
-
-ggplot(
-  psi_summary_final, 
-  aes(x = as.factor(year), y = median)
-) +
-  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
-  geom_point() +
-  labs(
-    x = "Year",
-    y = "Exit Probability (final interval, sg_terminal = low)"
-  ) +
-  facet_wrap(~project, scales = "free_x") +
-  ggsidekick::theme_sleek()
+# draws_psi_final <- subset_draws(
+#   draws, 
+#   variables = c("alpha_psi", "alpha_t_psi", "alpha_yr_proj_psi")
+# )
+# 
+# alpha_psi_draws   <- as.vector(draws_psi_final[, "alpha_psi"])
+# # Final interval index = n_occ_minus_1 (last interval)
+# t_final           <- n_occ_minus_1
+# alpha_t_final_col <- paste0("alpha_t_psi[", t_final, "]")
+# alpha_t_final_draws <- as.vector(draws_psi_final[, alpha_t_final_col])
+# 
+# n_yr_proj <- stan_data$n_yr_proj
+# 
+# psi_calcs_final <- matrix(NA, nrow = nrow(draws_psi_final), ncol = n_yr_proj)
+# for (i in 1:n_yr_proj) {
+#   col_name <- paste0("alpha_yr_proj_psi[", i, "]")
+#   logit_psi <- alpha_psi_draws +
+#     alpha_t_final_draws +               # final interval time deviation
+#     as.vector(draws_psi_final[, col_name])  # yr_proj random effect
+#   # sg_terminal = low: beta_sg_terminal_psi contribution omitted (= 0)
+#   psi_calcs_final[, i] <- boot::inv.logit(logit_psi)
+# }
+# 
+# psi_summary_final <- data.frame(yr_proj = 1:n_yr_proj) %>%
+#   mutate(
+#     median    = NA,
+#     lower_90  = NA,
+#     upper_90  = NA
+#   ) %>%
+#   left_join(yp_key, by = "yr_proj")
+# 
+# for (i in 1:n_yr_proj) {
+#   psi_summary_final$median[i]   <- median(psi_calcs_final[, i])
+#   psi_summary_final$lower_90[i] <- quantile(psi_calcs_final[, i], 0.05)
+#   psi_summary_final$upper_90[i] <- quantile(psi_calcs_final[, i], 0.95)
+# }
+# 
+# ggplot(
+#   psi_summary_final, 
+#   aes(x = as.factor(year), y = median)
+# ) +
+#   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+#   geom_point() +
+#   labs(
+#     x = "Year",
+#     y = "Exit Probability (final interval, sg_terminal = low)"
+#   ) +
+#   facet_wrap(~project, scales = "free_x") +
+#   ggsidekick::theme_sleek()
 
 
 
 # AMONG GROUP VARIABILITY ------------------------------------------------------
 
 ## i.e. sigmas for all parameters
-sigma_draws <- fit$draws(variables = c("sigma_alpha_t_phi", 
-                                       "sigma_alpha_yr_proj_phi",
-                                       "sigma_alpha_t_psi",
-                                       "sigma_alpha_yr_proj_psi",
-                                       "sigma_alpha_yr_proj_t_p"),
-                         format = "draws_df")
+sigma_draws <- draws[, c("sigma_alpha_t_phi", 
+                         "sigma_alpha_yr_proj_phi",
+                         "sigma_alpha_proj_t_psi",
+                         "sigma_alpha_yr_proj_psi",
+                         "sigma_alpha_yr_proj_t_p")]
 
 
 sigma_long_post <- sigma_draws %>%
-  select(starts_with("sigma")) %>%
+  as.data.frame() %>% 
   pivot_longer(
     cols = everything(),
     names_to = "parameter",
@@ -1055,7 +1022,7 @@ sigma_long_post <- sigma_draws %>%
     param_label = case_when(
       parameter == "sigma_alpha_t_phi" ~ "Interval (phi)",
       parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
-      parameter == "sigma_alpha_t_psi" ~ "Interval (psi)",
+      parameter == "sigma_alpha_proj_t_psi" ~ "Project x Interval (psi)",
       parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
       parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)"
     ),
@@ -1071,7 +1038,7 @@ sigma_long_post <- sigma_draws %>%
 prior_samples <- data.frame(
   sigma_alpha_t_phi = rexp(nrow(sigma_draws), rate = 1),
   sigma_alpha_yr_proj_phi = rexp(nrow(sigma_draws), rate = 1),
-  sigma_alpha_t_psi = rexp(nrow(sigma_draws), rate = 1),
+  sigma_alpha_proj_t_psi = rexp(nrow(sigma_draws), rate = 1),
   sigma_alpha_yr_proj_psi = rexp(nrow(sigma_draws), rate = 1),
   sigma_alpha_yr_proj_t_p = rexp(nrow(sigma_draws), rate = 1)
 )
@@ -1086,7 +1053,7 @@ sigma_long_prior <- prior_samples %>%
     param_label = case_when(
       parameter == "sigma_alpha_t_phi" ~ "Interval (phi)",
       parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
-      parameter == "sigma_alpha_t_psi" ~ "Interval (psi)",
+      parameter == "sigma_alpha_proj_t_psi" ~ "Project x Interval (psi)",
       parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
       parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)"
     ),

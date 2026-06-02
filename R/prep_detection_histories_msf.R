@@ -49,7 +49,7 @@ dat <- readRDS(
   ) %>%
   # remove 2025 releases for now (incomplete detections)
   filter(
-    !(year == "2025" & project == "cr-psc"),
+    # !(year == "2025" & project == "cr-psc"),
     !is.na(acoustic)
   )
 

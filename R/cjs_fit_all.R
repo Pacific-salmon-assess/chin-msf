@@ -153,7 +153,7 @@ fit <- mod$sample(
   chains = 6,
   parallel_chains = 6,
   iter_warmup = 750,
-  iter_sampling = 1250,
+  iter_sampling = 1500,
   seed = 123
 )
 

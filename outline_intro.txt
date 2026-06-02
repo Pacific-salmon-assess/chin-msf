@@ -1,0 +1,39 @@
+Target Journal: Ecological Applications
+
+Maintaining population diversity is a key goal of natural resource management
+	- Leads to greater stability, particularly when less abundant populations are well adapted to future environmental conditions
+	- Often challenging in the context of mixed-stock fisheries where less productive populations may be harvested alongside more productive stocks
+
+- Fisheries managers have variety of tools
+	- Time-area closures to avoid less productive stocks, but often there is insufficient data to define windows or segregation to reduce harvest
+	- May be amplified by hatchery production that increases local abundance and tension with stakeholder groups
+	- Alternatively, fisheries may remain open and managers can change retention regulations to reduce impacts on less productive populations
+	- Retention can vary due to size, hatchery status, or be restricted entirely in the case of catch-and-release fisheries
+	- As recreational fisheries become increasingly selective, the proportion of fish that are captured and released increases relative to retained catch
+
+The conservation benefits associated with implementing selective retention depend on the proportion of released individuals that perish, commonly referred to as post-release mortality
+ 	- Historically post-release mortality was estimated using holding studies, where captured fish were retained for some period and observed
+ 	- Holding studies provide valuable information, but may be biased if fish behaviour is altered in captivity (e.g., shielded from predators, altered foraging conditions)
+ 	- Additionally, many holding studies occurred over relatively brief periods, limiting inference on long-term capture effects
+ 	- Have led to concerns that post-release mortality impacts be underestimated, limiting confidence that retention regulations are adequate to meet conservation objectives
+
+Biotelemetry provides an alternative method of estimating post-release mortality
+	- Assuming tagging has minimal additional impact after capture and handling, tagged animals are released and exposed to ecological conditions equivalent to an untagged released animal
+	- Examples of post-release mortality from Pacific salmon tagging studies with a particular focus on uncertainty
+	- Limited sample sizes and ability to identify drivers of variability
+
+Chinook salmon fisheries have extensive socioeconomic value throughout the North Pacific and are emblematic of the management challenges associated with mixed-stock fisheries
+	- Range of status and variation in productivity
+	- Extensive hatchery production
+	- Pacific Salmon Treaty management 
+
+Management relevance of post-release mortality
+	- Retention limits are widespread, particularly in recreational fisheries
+	- American context
+	- BC context
+	- Injuries likely influence survival, but data are limited
+	- Understanding individual and contextual drivers of post-release mortality is therefore a prerequisite for evaluating whether selective retention fisheries can meaningfully reduce harvest pressure on less productive populations within mixed-stock assemblages
+
+Here we quantify spatial, seasonal, and among individual variability in post-release mortality for adult Chinook salmon captured in recreational fisheries
+	- We leverage data collected from more than 1100 individuals tagged throughout southern British Columbia and detected on an extensive transboundary acoustic receiver network
+	- Summary of hypotheses

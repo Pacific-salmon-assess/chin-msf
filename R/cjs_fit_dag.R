@@ -133,8 +133,8 @@ stan_data <- list(
 
 
 # set up dirs
-mod_name <- "v4.0"
-file_name <- "v4.0_25day_noJDF"
+mod_name <- "v4.1_debug"
+file_name <- "v4.1_25day_noJDF"
 
 model_file <- here::here(
   "stan", 
@@ -147,10 +147,38 @@ if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
 
 mod <- cmdstan_model(model_file)
 
+init_fn <- function() {
+  list(
+    delta = rep(1/(stan_data$n_injury - 1), stan_data$n_injury - 1),
+    alpha_phi                  = 1.5,
+    alpha_psi                  = -2.5,
+    alpha_p                    = 0.5,
+    c_hook                     = c(-0.5, 0.5),
+    c_hndl                     = c(-0.5, 0.5),
+    sigma_alpha_t_phi          = 0.5,
+    sigma_alpha_yr_proj_phi    = 0.5,
+    sigma_alpha_yr_proj_t_p    = 0.5,
+    sigma_alpha_proj_t_psi     = 0.5,
+    sigma_alpha_yr_proj_psi    = 0.5,
+    sigma_alpha_proj_hook      = 0.1,
+    sigma_alpha_proj_hndl      = 0.1,
+    alpha_proj_hook_z          = rep(0, stan_data$n_proj),
+    alpha_proj_hndl_z          = rep(0, stan_data$n_proj),
+    sigma_alpha_yr_proj_date   = 0.5,
+    sigma_date                 = 1.0,
+    alpha_yr_proj_date_z       = rep(0, stan_data$n_yr_proj),
+    sigma_alpha_yr_proj_fl     = 0.5,
+    sigma_fl                   = 1.0,
+    alpha_yr_proj_fl_z         = rep(0, stan_data$n_yr_proj)
+  )
+}
+
 fit <- mod$sample(
   data = stan_data,
-  chains = 6,
-  parallel_chains = 6,
+  init = init_fn,
+  chains = 1,
+  # chains = 6,
+  # parallel_chains = 6,
   iter_warmup = 750,
   iter_sampling = 1500,
   seed = 123
@@ -890,7 +918,7 @@ interval_phi_implied <- function(fl) {
           phi_mat[d, t] <- phi_mat[d, t] + w * plogis(
             alpha_phi_draws[d] +
               alpha_t_phi_draws[d, t] +
-              beta_fl_phi_draws[d]   * fl +
+              beta_fl_phi_draws[d] * fl +
               beta_hook_inj_draws[d] * cum_delta_draws[d, h] +
               beta_hndl_inj_draws[d] * cum_delta_draws[d, j]
           )

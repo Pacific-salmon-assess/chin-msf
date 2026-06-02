@@ -24,15 +24,12 @@ dat <- readRDS(
     ),
     # define new injury score (discuss with KZ and SJ)
     hook_inj = case_when(
-      eye_wound == 3 | bleed == 3 ~ 3,
-      # eye_wound > 1  ~ 3,
-      bleed == 3 | eye_wound == 2 ~ 2,
+      eye_wound > 1 | bleed == 3 ~ 2,
       bleed == 2 | eye_wound == 1 ~ 1,
       TRUE ~ 0
     ),
     hndl_inj = case_when(
-      fin_num > 5 | fin_sev == 3 ~ 3,
-      scale_loss == 3 ~ 2,
+      scale_loss == 3 | fin_num > 5 | fin_sev == 3 ~ 2,
       scale_loss == 2 | fin_sev == 2 | fin_num > 3 ~ 1,
       TRUE ~ 0
     ),

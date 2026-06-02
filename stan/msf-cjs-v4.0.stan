@@ -77,6 +77,12 @@ parameters {
   real<lower=0> sigma_alpha_yr_proj_psi;
   real beta_date_psi;
   real beta_sg_terminal_psi;  // accounts for variability in individuals being detected exiting
+
+  // survival submodels: injury ~ fl
+  ordered[n_injury - 1] c_hook;    // cutpoints for hook injury
+  ordered[n_injury - 1] c_hndl;    // cutpoints for handling injury
+  real beta_fl_hook;                // effect of fl_z on hook injury latent score
+  real beta_fl_hndl;                // effect of fl_z on hndl injury latent score
 }
 
 transformed parameters {
@@ -164,8 +170,20 @@ model {
   to_vector(alpha_yr_proj_psi_z) ~ normal(0, 1);
   sigma_alpha_yr_proj_psi ~ exponential(1);
 
+
+  // survival submodel priors
+  c_hook ~ normal(to_vector({0.0, 1.1}), 1.0); // weakly informative prior consistent with greater frequency of lower injury scores
+  c_hndl ~ normal(to_vector({0.0, 1.1}), 1.0);
+  beta_fl_hook ~ normal(-0.25, 0.5); // weakly informative prior for hyp that fl neg cor with injury
+  beta_fl_hndl ~ normal(-0.25, 0.5);
+
   // Likelihood with proper marginalization
   for (i in 1:nind) {
+    
+    // survival submodels
+    hook_injury[i] ~ ordered_logistic(beta_fl_hook * fl_z[i], c_hook);
+    hndl_injury[i] ~ ordered_logistic(beta_fl_hndl * fl_z[i], c_hndl);
+
     if (first[i] == 0) continue;
 
     int f = first[i];

@@ -133,7 +133,7 @@ stan_data <- list(
 
 
 # set up dirs
-mod_name <- "v4.1_debug"
+mod_name <- "v4.1"
 file_name <- "v4.1_25day_noJDF"
 
 model_file <- here::here(
@@ -147,38 +147,10 @@ if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
 
 mod <- cmdstan_model(model_file)
 
-init_fn <- function() {
-  list(
-    delta = rep(1/(stan_data$n_injury - 1), stan_data$n_injury - 1),
-    alpha_phi                  = 1.5,
-    alpha_psi                  = -2.5,
-    alpha_p                    = 0.5,
-    c_hook                     = c(-0.5, 0.5),
-    c_hndl                     = c(-0.5, 0.5),
-    sigma_alpha_t_phi          = 0.5,
-    sigma_alpha_yr_proj_phi    = 0.5,
-    sigma_alpha_yr_proj_t_p    = 0.5,
-    sigma_alpha_proj_t_psi     = 0.5,
-    sigma_alpha_yr_proj_psi    = 0.5,
-    sigma_alpha_proj_hook      = 0.1,
-    sigma_alpha_proj_hndl      = 0.1,
-    alpha_proj_hook_z          = rep(0, stan_data$n_proj),
-    alpha_proj_hndl_z          = rep(0, stan_data$n_proj),
-    sigma_alpha_yr_proj_date   = 0.5,
-    sigma_date                 = 1.0,
-    alpha_yr_proj_date_z       = rep(0, stan_data$n_yr_proj),
-    sigma_alpha_yr_proj_fl     = 0.5,
-    sigma_fl                   = 1.0,
-    alpha_yr_proj_fl_z         = rep(0, stan_data$n_yr_proj)
-  )
-}
-
 fit <- mod$sample(
   data = stan_data,
-  init = init_fn,
-  chains = 1,
-  # chains = 6,
-  # parallel_chains = 6,
+  chains = 6,
+  parallel_chains = 6,
   iter_warmup = 750,
   iter_sampling = 1500,
   seed = 123
@@ -691,8 +663,12 @@ phi_fl_total <- ggplot(phi_fl_effects,
   ggsidekick::theme_sleek() +
   theme(legend.position = "bottom")
 
-png(here::here("figs", paste("cjs_", file_name, sep = ""), "phi_fl_total_vs_direct.png"),
-    height = 4, width = 5, res = 250, units = "in")
+png(
+  here::here(
+    "figs", paste("cjs_", file_name, sep = ""), "phi_fl_total_vs_direct.png"
+    ),
+  height = 4, width = 5, res = 250, units = "in"
+)
 phi_fl_total
 dev.off()
 
@@ -700,6 +676,7 @@ dev.off()
 ## date effects 
 alpha_phi_draws <- as.vector(draws[, "alpha_phi"])
 beta_day_draws <- as.vector(draws[ , "beta_date_phi"])
+beta_day_fl_draws <- as.vector(draws[ , "beta_date_fl"])
 new_day_seq <- seq(-2.3, 3.05, length = 100)
 
 phi_calcs_day <- matrix(
@@ -947,13 +924,10 @@ cum_surv_summary <- function(phi_mat, label) {
 phi_ref   <- interval_phi(fl_mean,
                           hook_eff = rep(0, n_draws),
                           hndl_eff = rep(0, n_draws))
-
 # 2. Max FL: FL-implied injury distribution
 phi_maxfl <- interval_phi_implied(fl_max)
-
 # 3. Min FL: FL-implied injury distribution
 phi_minfl <- interval_phi_implied(fl_min)
-
 # 4. Pessimistic: min FL, fixed maximum injury
 phi_pess  <- interval_phi(fl_min,
                           hook_eff = cum_delta_draws[, n_injury],
@@ -1073,33 +1047,20 @@ alpha_psi_draws <- as.vector(draws[, "alpha_psi"])
 beta_sg_psi_draws <- as.vector(draws[, "beta_sg_terminal_psi"])
 
 psi_calcs_sg <- matrix(NA, nrow = n_draws, ncol = 2)
-psi_calcs_sg[, 1] <- alpha_psi_draws
-psi_calcs_sg[, 2] <- alpha_psi_draws + beta_sg_psi_draws
+psi_calcs_sg[, 1] <- plogis(alpha_psi_draws)
+psi_calcs_sg[, 2] <- plogis(alpha_psi_draws + beta_sg_psi_draws)
 
-psi_summary_sg <- data.frame(
-  sg_terminal_det = c("low", "high") 
-) %>%
-  mutate(
-    median = NA,
-    lower_90 = NA,
-    upper_90 = NA
+psi_sg <- data.frame(
+  psi_diff = plogis(alpha_psi_draws + beta_sg_psi_draws) - plogis(alpha_psi_draws)
   )
 
-for (i in 1:2) {
-  psi_summary_sg$median[i] <- plogis(median(psi_calcs_sg[, i]))
-  psi_summary_sg$lower_90[i] <- plogis(quantile(psi_calcs_sg[, i], 0.05))
-  psi_summary_sg$upper_90[i] <- plogis(quantile(psi_calcs_sg[, i], 0.95))
-}
-
-psi_sg_beta <- ggplot(psi_summary_sg, aes(x = sg_terminal_det, y = median)) +
-  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
-  geom_point() +
+psi_sg_hist <- ggplot(psi_sg, aes(x = psi_diff)) +
+  geom_density(alpha = 0.4, linewidth = 1, fill = "#E69F00", color = "#D55E00") +
   labs(
-    x = "Detection Occasion",
-    y = "Stock Group Terminal Detection Probability"
+    x = "Difference in psi Between High/Low Detection Stock Groups",
+    y = "Density",
   ) +
-  ggsidekick::theme_sleek()
-
+  ggsidekick::theme_sleek() 
 
 
 ## date effects 
@@ -1181,9 +1142,9 @@ png(here::here("figs", paste("cjs_", file_name, sep = ""), "psi_t.png"),
 psi_t
 dev.off()
 
-png(here::here("figs", paste("cjs_", file_name, sep = ""), "psi_sg_beta.png"), 
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "psi_sg_hist.png"), 
     height = 4, width = 5, res = 250, units = "in")
-psi_sg_beta
+psi_sg_hist 
 dev.off()
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), "psi_day.png"), 
@@ -1197,58 +1158,6 @@ psi_yp
 dev.off()
 
 
-## Exit probability for final interval, all year/project groups, sg_terminal = low
-# draws_psi_final <- subset_draws(
-#   draws, 
-#   variables = c("alpha_psi", "alpha_t_psi", "alpha_yr_proj_psi")
-# )
-# 
-# alpha_psi_draws   <- as.vector(draws_psi_final[, "alpha_psi"])
-# # Final interval index = n_occ_minus_1 (last interval)
-# t_final           <- n_occ_minus_1
-# alpha_t_final_col <- paste0("alpha_t_psi[", t_final, "]")
-# alpha_t_final_draws <- as.vector(draws_psi_final[, alpha_t_final_col])
-# 
-# n_yr_proj <- stan_data$n_yr_proj
-# 
-# psi_calcs_final <- matrix(NA, nrow = nrow(draws_psi_final), ncol = n_yr_proj)
-# for (i in 1:n_yr_proj) {
-#   col_name <- paste0("alpha_yr_proj_psi[", i, "]")
-#   logit_psi <- alpha_psi_draws +
-#     alpha_t_final_draws +               # final interval time deviation
-#     as.vector(draws_psi_final[, col_name])  # yr_proj random effect
-#   # sg_terminal = low: beta_sg_terminal_psi contribution omitted (= 0)
-#   psi_calcs_final[, i] <- boot::inv.logit(logit_psi)
-# }
-# 
-# psi_summary_final <- data.frame(yr_proj = 1:n_yr_proj) %>%
-#   mutate(
-#     median    = NA,
-#     lower_90  = NA,
-#     upper_90  = NA
-#   ) %>%
-#   left_join(yp_key, by = "yr_proj")
-# 
-# for (i in 1:n_yr_proj) {
-#   psi_summary_final$median[i]   <- median(psi_calcs_final[, i])
-#   psi_summary_final$lower_90[i] <- quantile(psi_calcs_final[, i], 0.05)
-#   psi_summary_final$upper_90[i] <- quantile(psi_calcs_final[, i], 0.95)
-# }
-# 
-# ggplot(
-#   psi_summary_final, 
-#   aes(x = as.factor(year), y = median)
-# ) +
-#   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
-#   geom_point() +
-#   labs(
-#     x = "Year",
-#     y = "Exit Probability (final interval, sg_terminal = low)"
-#   ) +
-#   facet_wrap(~project, scales = "free_x") +
-#   ggsidekick::theme_sleek()
-
-
 # AMONG GROUP VARIABILITY ------------------------------------------------------
 
 ## i.e. sigmas for all parameters
@@ -1256,7 +1165,12 @@ sigma_draws <- draws[, c("sigma_alpha_t_phi",
                          "sigma_alpha_yr_proj_phi",
                          "sigma_alpha_proj_t_psi",
                          "sigma_alpha_yr_proj_psi",
-                         "sigma_alpha_yr_proj_t_p")]
+                         "sigma_alpha_yr_proj_t_p",
+                         "sigma_alpha_proj_hook",
+                         "sigma_alpha_proj_hndl",
+                         "sigma_alpha_yr_proj_date",
+                         "sigma_alpha_yr_proj_fl"
+                         )]
 
 
 sigma_long_post <- sigma_draws %>%
@@ -1273,12 +1187,17 @@ sigma_long_post <- sigma_draws %>%
       parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
       parameter == "sigma_alpha_proj_t_psi" ~ "Project x Interval (psi)",
       parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
-      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)"
+      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)",
+      parameter == "sigma_alpha_proj_hook" ~ "Project (hook inj)",
+      parameter == "sigma_alpha_proj_hndl" ~ "Project (hndl inj)",
+      parameter == "sigma_alpha_yr_proj_date" ~ "Project-Year (date)",
+      parameter == "sigma_alpha_yr_proj_fl" ~ "Project-Year (fl)"
     ),
     param_type = case_when(
       str_detect(parameter, "phi") ~ "Survival (phi)",
       str_detect(parameter, "psi") ~ "Exit (psi)",
-      str_detect(parameter, "p$") ~ "Detection (p)"
+      str_detect(parameter, "p$") ~ "Detection (p)",
+      TRUE ~ "submodel"
     ),
     distribution = "Posterior"
   )
@@ -1289,7 +1208,11 @@ prior_samples <- data.frame(
   sigma_alpha_yr_proj_phi = rexp(nrow(sigma_draws), rate = 1),
   sigma_alpha_proj_t_psi = rexp(nrow(sigma_draws), rate = 1),
   sigma_alpha_yr_proj_psi = rexp(nrow(sigma_draws), rate = 1),
-  sigma_alpha_yr_proj_t_p = rexp(nrow(sigma_draws), rate = 1)
+  sigma_alpha_yr_proj_t_p = rexp(nrow(sigma_draws), rate = 1),
+  sigma_alpha_proj_hook = rexp(nrow(sigma_draws), rate = 1),
+  sigma_alpha_proj_hndl = rexp(nrow(sigma_draws), rate = 1),
+  sigma_alpha_yr_proj_date = rexp(nrow(sigma_draws), rate = 1),
+  sigma_alpha_yr_proj_fl = rexp(nrow(sigma_draws), rate = 1)
 )
 
 sigma_long_prior <- prior_samples %>%
@@ -1304,12 +1227,17 @@ sigma_long_prior <- prior_samples %>%
       parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
       parameter == "sigma_alpha_proj_t_psi" ~ "Project x Interval (psi)",
       parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
-      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)"
+      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)",
+      parameter == "sigma_alpha_proj_hook" ~ "Project (hook inj)",
+      parameter == "sigma_alpha_proj_hndl" ~ "Project (hndl inj)",
+      parameter == "sigma_alpha_yr_proj_date" ~ "Project-Year (date)",
+      parameter == "sigma_alpha_yr_proj_fl" ~ "Project-Year (fl)"
     ),
     param_type = case_when(
       str_detect(parameter, "phi") ~ "Survival (phi)",
       str_detect(parameter, "psi") ~ "Exit (psi)",
-      str_detect(parameter, "p$") ~ "Detection (p)"
+      str_detect(parameter, "p$") ~ "Detection (p)",
+      TRUE ~ "submodel"
     ),
     distribution = "Prior"
   )
@@ -1320,7 +1248,7 @@ sigma_combined <- bind_rows(sigma_long_post, sigma_long_prior)
 sigma <- ggplot(sigma_combined, aes(x = value, fill = distribution, 
                                     color = distribution)) +
   geom_density(alpha = 0.4, linewidth = 1) +
-  facet_wrap(~ param_label, ncol = 2) +
+  facet_wrap(~ param_label) +
   labs(
     x = "Variance Parameter Value",
     y = "Density",
@@ -1331,12 +1259,11 @@ sigma <- ggplot(sigma_combined, aes(x = value, fill = distribution,
   scale_color_manual(values = c("Prior" = "gray30", "Posterior" = "#D55E00")) +
   ggsidekick::theme_sleek() +
   theme(
-    strip.text = element_text(face = "bold", size = 11),
     legend.position = "bottom"
   )
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), "sigma.png"), 
-    height = 4, width = 5, res = 250, units = "in")
+    height = 6.5, width = 5, res = 250, units = "in")
 sigma
 dev.off()
 
@@ -1362,13 +1289,13 @@ c_hook_draws <- as.matrix(draws[, paste0("c_hook[", seq_len(n_injury - 1), "]")]
 c_hndl_draws <- as.matrix(draws[, paste0("c_hndl[", seq_len(n_injury - 1), "]")])
 
 # Year-project random intercepts for injury submodels
-# n_yr_proj <- stan_data$n_yr_proj
-# alpha_yr_proj_hook_draws <- as.matrix(
-#   draws[, paste0("alpha_yr_proj_hook[", seq_len(n_yr_proj), "]")]
-# )
-# alpha_yr_proj_hndl_draws <- as.matrix(
-#   draws[, paste0("alpha_yr_proj_hndl[", seq_len(n_yr_proj), "]")]
-# )
+n_proj <- stan_data$n_proj
+alpha_proj_hook_draws <- as.matrix(
+  draws[, paste0("alpha_proj_hook[", seq_len(n_proj), "]")]
+)
+alpha_proj_hndl_draws <- as.matrix(
+  draws[, paste0("alpha_proj_hndl[", seq_len(n_proj), "]")]
+)
 
 beta_summary <- data.frame(
   parameter = c("beta_fl_hook", "beta_fl_hndl"),
@@ -1452,17 +1379,17 @@ inj_fl_probs
 dev.off()
 
 
-build_cut_summary <- function(cuts_draws, source_label) {
-  do.call(rbind, lapply(seq_len(n_injury - 1), function(k) {
-    data.frame(
-      cutpoint = k,
-      source   = source_label,
-      median   = median(cuts_draws[, k]),
-      lower_90 = quantile(cuts_draws[, k], 0.05),
-      upper_90 = quantile(cuts_draws[, k], 0.95)
-    )
-  }))
-}
+# build_cut_summary <- function(cuts_draws, source_label) {
+#   do.call(rbind, lapply(seq_len(n_injury - 1), function(k) {
+#     data.frame(
+#       cutpoint = k,
+#       source   = source_label,
+#       median   = median(cuts_draws[, k]),
+#       lower_90 = quantile(cuts_draws[, k], 0.05),
+#       upper_90 = quantile(cuts_draws[, k], 0.95)
+#     )
+#   }))
+# }
 
 # cut_summary <- bind_rows(
 #   build_cut_summary(c_hook_draws, "hook"),
@@ -1488,39 +1415,39 @@ build_cut_summary <- function(cuts_draws, source_label) {
 # dev.off()
 
 
-# build_yp_summary <- function(yp_draws, source_label) {
-#   do.call(rbind, lapply(seq_len(n_yr_proj), function(i) {
-#     data.frame(
-#       yr_proj  = i,
-#       source   = source_label,
-#       median   = median(yp_draws[, i]),
-#       lower_90 = quantile(yp_draws[, i], 0.05),
-#       upper_90 = quantile(yp_draws[, i], 0.95)
-#     )
-#   }))
-# }
-# 
-# yp_summary_inj <- bind_rows(
-#   build_yp_summary(alpha_yr_proj_hook_draws, "hook"),
-#   build_yp_summary(alpha_yr_proj_hndl_draws, "hndl")
-# ) |>
-#   left_join(yp_key, by = "yr_proj")
-# 
-# inj_yp <- ggplot(yp_summary_inj, aes(x = as.factor(year), y = median)) +
-#   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
-#   geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
-#   labs(
-#     x = "Year",
-#     y = "Random intercept (logit scale)"
-#   ) +
-#   facet_grid(source ~ project,
-#              scales = "free_x",
-#              labeller = labeller(source = c(hook = "Hook injury",
-#                                             hndl = "Handling injury"))) +
-#   ggsidekick::theme_sleek() +
-#   theme(axis.text.x = element_text(angle = 45, hjust = 1))
-# 
-# png(here::here("figs", paste("cjs_", file_name, sep = ""), "inj_yp_ranef.png"),
-#     height = 5, width = 7.5, res = 250, units = "in")
-# inj_yp
-# dev.off()
+build_yp_summary <- function(yp_draws, source_label) {
+  do.call(rbind, lapply(seq_len(n_proj), function(i) {
+    data.frame(
+      project_n  = i,
+      source   = source_label,
+      median   = median(yp_draws[, i]),
+      lower_90 = quantile(yp_draws[, i], 0.05),
+      upper_90 = quantile(yp_draws[, i], 0.95)
+    )
+  }))
+}
+
+yp_summary_inj <- bind_rows(
+  build_yp_summary(alpha_proj_hook_draws, "hook"),
+  build_yp_summary(alpha_proj_hndl_draws, "hndl")
+) |>
+  left_join(yp_key %>% select(project_n, project) %>% distinct(), 
+            by = "project_n")
+
+inj_yp <- ggplot(yp_summary_inj, aes(x = project, y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+  labs(
+    x = "Project",
+    y = "Random intercept (logit scale)"
+  ) +
+  facet_wrap(~ source,
+             labeller = labeller(source = c(hook = "Hook injury",
+                                            hndl = "Handling injury"))) +
+  ggsidekick::theme_sleek() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "inj_yp_ranef.png"),
+    height = 5, width = 7.5, res = 250, units = "in")
+inj_yp
+dev.off()

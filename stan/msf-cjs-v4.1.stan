@@ -303,8 +303,9 @@ model {
       
       vector[n_occasions + 1] chi;
       chi[n_occasions + 1] = 1.0;
+      chi[n_occasions] = 1.0;  // study ends; certain non-observation after this
       for (t_rev in 1:n_occ_minus_1) {
-        int t = n_occasions - t_rev;  // n_occasions-1 down to 1
+        int t = n_occasions - t_rev;
         chi[t] = (1 - phi[i, t]) +
                  phi[i, t] * psi[i, t] * (1 - p[i, t + 1]) +
                  phi[i, t] * (1 - psi[i, t]) * (1 - p[i, t + 1]) * chi[t + 1];

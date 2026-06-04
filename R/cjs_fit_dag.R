@@ -114,6 +114,36 @@ y <- det_dat %>%
   ) %>% 
   as.matrix()
 
+# calculate empirical obs mort rate
+first <- apply(y, 1, function(yi) {
+  hit <- which(yi %in% c(1, 2, 3))
+  if (length(hit) == 0) 0L else hit[1]
+})
+
+# last: occasion of last detection (any code 1, 2, or 3)
+last <- apply(y, 1, function(yi) {
+  hit <- which(yi %in% c(1, 2, 3))
+  if (length(hit) == 0) 0L else hit[length(hit)]
+})
+
+# harvest_time: occasion of code-3 event, NA if none
+harvest_time <- apply(y, 1, function(yi) {
+  hit <- which(yi == 3)
+  if (length(hit) == 0) NA_integer_ else hit[1]
+})
+
+h <- numeric(ncol(y) - 1)
+for (t in 1:(ncol(y) - 1)) {
+  # at risk entering interval t -> t+1:
+  # released at or before t, and not yet harvested or exited before t
+  already_removed <- !is.na(harvest_time) & harvest_time <= t
+  not_yet_released <- first == 0 | first > t
+  at_risk <- sum(!already_removed & !not_yet_released)
+  
+  harvested_in_t <- sum(!is.na(harvest_time) & harvest_time == t + 1)
+  h[t] <- if (at_risk > 0) harvested_in_t / at_risk else 0
+}
+
 stan_data <- list(
   nind = length(unique(det_dat$fish)),
   y = y,
@@ -129,13 +159,14 @@ stan_data <- list(
   hndl_injury = det_dat$hndl_inj + 1,
   # alpha_injury = c(2, 3, 3), # data informed asymmetric prior but only weakly informative
   alpha_injury = c(2, 3), # data informed asymmetric prior but only weakly informative
-  sg_terminal = det_dat$sg_terminal + 1
+  sg_terminal = det_dat$sg_terminal + 1,
+  h = h
 )
 
 
 # set up dirs
-mod_name <- "v4.1"
-file_name <- "v4.1_25day_noJDF"
+mod_name <- "v4.2"
+file_name <- "v4.2_25day"
 
 model_file <- here::here(
   "stan", 

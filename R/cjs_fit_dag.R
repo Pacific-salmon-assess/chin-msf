@@ -262,7 +262,13 @@ ppc_outcomes <- yrep_long %>%
     hi = quantile(rate, 0.9),
     .groups = "drop"
   ) %>% 
-  filter(interval_n != 1)
+  filter(interval_n != 1) %>% 
+  mutate(
+    interval_f = factor(
+      interval_n,
+      labels = c(det_colnames[-1])
+    )
+  )
 
 # Observed outcome rates
 obs_outcomes <- det_dat_long %>%
@@ -280,17 +286,26 @@ obs_outcomes <- det_dat_long %>%
     names_to = "outcome_type",
     values_to = "rate"
   ) %>% 
-  filter(interval_n != 1)
+  filter(interval_n != 1) %>% 
+  mutate(
+    interval_f = factor(
+      interval_n,
+      labels = c(det_colnames[-1])
+    )
+  )
 
-ppc_out <- ggplot(ppc_outcomes, aes(x = as.factor(interval_n))) +
+ppc_out <- ggplot(ppc_outcomes %>% 
+                    filter(!outcome_type == "any_detection"),
+                  aes(x = as.factor(interval_f))) +
   geom_pointrange(aes(y = med, ymin = lo, ymax = hi)) +
   geom_point(
-    data = obs_outcomes,
+    data = obs_outcomes %>% 
+      filter(!outcome_type == "any_detection"),
     aes(y = rate),
     color = "red",
     alpha = 0.6
   ) +
-  facet_grid(outcome_type ~ year_project, 
+  facet_grid(year_project ~ outcome_type, 
              labeller = labeller(outcome_type = c(
                "any_detection" = "Any Detection",
                "det_in_system" = "Detected in System",
@@ -302,19 +317,21 @@ ppc_out <- ggplot(ppc_outcomes, aes(x = as.factor(interval_n))) +
     x = "Interval"
   ) +
   scale_y_continuous(limits = c(0, 1)) +
-  ggsidekick::theme_sleek()
+  ggsidekick::theme_sleek() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
 
 png(here::here("figs", 
                paste("cjs_", file_name, sep = ""), "ppc_out.png"), 
-    height = 5, width = 8.5, res = 250, units = "in")
+    height = 8.5, width = 5.5, res = 250, units = "in")
 ppc_out
 dev.off()
 
 
 # check whether biases in cr-jdf are a result of sparsity in final intervals
 det_dat_long %>%
-  filter(interval_n == "8") %>%   # exclude masked & release occasion
+  # filter(interval_n == "8") %>%   # exclude masked & release occasion
+  filter(grepl("cr-bam", year_project)) %>% 
   group_by(year_project, interval) %>%
   summarise(
     n_observable  = n(),
@@ -333,10 +350,11 @@ det_dat_long %>%
 # note that absolute number of estimated exits is approximately correct, timing 
 # is just misallocated resulting in biases that are accentuated as denominator
 # shrinks 
-yrep_long %>%
-  filter(str_detect(year_project, "cr-jdf|cr-bute")) %>%
+ppc_outcomes_counts <- yrep_long %>%
+  filter(str_detect(year_project, "cr-bam"),
+         obs != -1, obs != 3) %>%   # condition on observed at-risk pool
   group_by(.draw, year_project, interval_n) %>%
-  summarise(n_exit_rep = sum(y_rep == 2), .groups = "drop") %>%
+  summarise(n_exit_rep = sum(y_rep == 2), .groups = "drop") %>% 
   group_by(year_project, interval_n) %>%
   summarise(
     med_exits = median(n_exit_rep),
@@ -346,17 +364,35 @@ yrep_long %>%
   ) %>%
   left_join(
     det_dat_long %>%
-      filter(str_detect(year_project, "cr-jdf|cr-bute")) %>%
+      filter(str_detect(year_project, "cr-bam")) %>%
       group_by(year_project, interval_n) %>%
       summarise(n_exit_obs = sum(obs == 2), .groups = "drop"),
     by = c("year_project", "interval_n")
-  ) %>%
-  ggplot(aes(x = interval_n)) +
+  )  %>% 
+  filter(!interval_n == "1") %>% 
+  mutate(
+    interval_f = factor(
+      interval_n,
+      labels = c(det_colnames[-1])
+    )
+  )
+
+ppc_counts <- ggplot(data = ppc_outcomes_counts, aes(x = interval_f)) +
   geom_pointrange(aes(y = med_exits, ymin = lo, ymax = hi)) +
   geom_point(aes(y = n_exit_obs), color = "red") +
   facet_wrap(~year_project) +
   labs(x = "Interval", y = "Number of Exits") +
-  ggsidekick::theme_sleek()
+  ggsidekick::theme_sleek() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+png(here::here("figs", 
+               paste("cjs_", file_name, sep = ""), "ppc_counts_out.png"), 
+    height = 3, width = 5.5, res = 250, units = "in")
+ppc_counts
+dev.off()
+
+
 
 
 ## DETECTION PROB POSTERIOR ----------------------------------------------------

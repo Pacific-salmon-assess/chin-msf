@@ -45,6 +45,7 @@ det_dat <- det_mat  %>%
     )
   )
 
+
 yp_key <- det_dat %>% 
   select(year, project, project_n, year_project, yr_proj = year_project_n) %>% 
   arrange(year, project) %>% 

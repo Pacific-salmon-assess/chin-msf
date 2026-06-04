@@ -119,9 +119,6 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
       longitude > -124.02 & latitude < 46.3 ~ "in_river",
       latitude < 47 ~ "swwa_or",
     ),
-    marine_harvest = ifelse(
-      receiver == "caught" & marine == "yes", "yes", NA
-    ),
     terminal = case_when(
       region == "in_river" ~ "yes",
       # define all marine Barkley Sound stations landward of Lonetree/Cous as
@@ -150,8 +147,33 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
      time_since_tag <= 0 & receiver != "release", 
      release_time + 0.01, 
      time_since_tag
+    ),
+    marine_harvest = case_when(
+      receiver == "caught" & marine == "yes" ~ "yes",
+      # manually define one Beecher Bay tag plus suspicious DI and Bute tags as
+      # confirmed mortalities
+      vemco_code %in% c("62101_2024", "5111_2022", "46183_2021", "46174_2021",
+                        "47269_2021", "47274_2021", "47270_2021") & 
+        time_since_tag > 0.25 ~ "yes", 
+      vemco_code == "46195_2021" & time_since_tag > 8 ~ "yes",
+      vemco_code == "46244_2021" & time_since_tag > 24 ~ "yes",
+      TRUE ~ NA
     )
   ) 
+
+mort_code <- det_dat1 %>% 
+  filter(
+    marine_harvest == "yes"
+  ) %>% 
+  pull(vemco_code) %>% 
+  unique()
+
+det_dat1 %>% 
+  filter(vemco_code %in% mort_code) %>% 
+  select(vemco_code, hndl_inj, hook_inj) %>% 
+  distinct() %>% 
+  group_by(hook_inj) %>% 
+  tally()
 
 # check locations
 w_can <- map_data("worldHires", region = c("usa", "canada")) %>%
@@ -364,12 +386,7 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
           select(fish, vemco_code, project, yday, year, fl, stock_group, 
                  hook_inj, hndl_inj),
         by = "fish"
-      ) %>% 
-      # add single detection of individual detected over multiple weeks on 
-      # Beecher array (assumed tagging mortality)
-      mutate(
-        det_day1 = ifelse(fish == "msf_01", 3, det_day1)
-      )
+      ) 
   } else {
     dum
   }

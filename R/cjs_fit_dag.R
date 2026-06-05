@@ -1167,6 +1167,33 @@ png(here::here("figs", paste("cjs_", file_name, sep = ""), "cum_phi_scenarios.pn
 cum_phi_scenarios
 dev.off()
 
+cum_phi_scenarios_no_pess <- ggplot(
+  cum_surv_scenarios %>% 
+    filter(!label == "Pessimistic"),
+  aes(x = day, y = median,
+      colour = label, fill = label)
+) +
+  geom_ribbon(aes(ymin = lower_90, ymax = upper_90),
+              alpha = 0.15, colour = NA) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.5) +
+  scale_colour_manual(values = scenario_cols, name = NULL) +
+  scale_fill_manual(values = scenario_cols, name = NULL) +
+  labs(
+    x = "Days Since Tagging",
+    y = "Cumulative Survival Probability"
+  ) +
+  ggsidekick::theme_sleek() +
+  theme(legend.position  = "top",
+        legend.text = element_text(size = 8),
+        legend.key.width = unit(1.2, "cm"))
+
+png(here::here("figs", paste("cjs_", file_name, sep = ""),
+               "cum_phi_scenarios_no_pess.png"),
+    height = 4.5, width = 5.5, res = 250, units = "in")
+cum_phi_scenarios_no_pess
+dev.off()
+
 
 # alpha_t_phi_draws   <- as.matrix(
 #   draws[, paste0("alpha_t_phi[", seq_len(n_occ_minus_1), "]")])

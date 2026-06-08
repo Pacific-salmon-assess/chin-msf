@@ -49,7 +49,15 @@ det_dat <- det_mat  %>%
 yp_key <- det_dat %>% 
   select(year, project, project_n, year_project, yr_proj = year_project_n) %>% 
   arrange(year, project) %>% 
-  distinct()
+  distinct() %>% 
+  mutate(
+    project_label = case_when(
+      project == "cr-di" ~ "Discovery\nIslands",
+      project == "cr-bam" ~ "Barkley\nSound",
+      project == "cr-bute" ~ "Bute\nInlet",
+      project == "msf" ~ "Eastern\nJuan de Fuca"
+    )
+  )
 
 
 # identify detection timestamp columns (variable based on input matrix) and
@@ -629,11 +637,12 @@ phi_yp_logit <- ggplot(phi_summary_yp, aes(x = as.factor(year), y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
   labs(
-    x = "Year",
-    y = "Survival Probability",
+    y = "Random Intercept (logit scale)",
   ) +
-  facet_wrap(~project, scales = "free_x") +
-  ggsidekick::theme_sleek()
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+  facet_wrap(~project_label, scales = "free_x") +
+  ggsidekick::theme_sleek() +
+  theme(axis.title.x = element_blank())
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), "logit_phi_yp.png"), 
     height = 4, width = 5, res = 250, units = "in")
@@ -728,6 +737,9 @@ phi_fl_total <- ggplot(phi_fl_effects,
   labs(
     x = "Fork Length",
     y = "Survival Probability"
+  ) +
+  scale_x_continuous(
+    expand = c(0, 0)
   ) +
   ggsidekick::theme_sleek() +
   theme(legend.position = "bottom")
@@ -858,6 +870,12 @@ phi_date_total_plot <- ggplot(
     name = "Effect"
   ) +
   labs(x = "Tagging Date", y = "Survival Probability") +
+  scale_x_continuous(
+    breaks = c(90, 120, 151, 181, 212, 243),
+    labels = format(as.Date(c(90, 120, 151, 181, 212, 243), origin = "2023-01-01"),
+                    "%b %d"),
+    expand = c(0, 0)
+  ) +
   ggsidekick::theme_sleek() +
   theme(legend.position = "bottom")
 
@@ -983,7 +1001,10 @@ phi_delta <- ggplot(cum_delta_summary, aes(x = injury_level, y = median)) +
     x = "Injury Level",
     y = "Cumulative Delta (Injury Severity Score)"
   ) +
-  ggsidekick::theme_sleek()
+  ggsidekick::theme_sleek() +
+  scale_x_continuous(
+    breaks = c(1, 2, 3)
+  )
 
 png(
   here::here(
@@ -1525,14 +1546,14 @@ sigma_long_post <- sigma_draws %>%
     # Create cleaner labels
     param_label = case_when(
       parameter == "sigma_alpha_t_phi" ~ "Interval (phi)",
-      parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
-      parameter == "sigma_alpha_proj_t_psi" ~ "Project x Interval (psi)",
-      parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
-      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)",
-      parameter == "sigma_alpha_proj_hook" ~ "Project (hook inj)",
-      parameter == "sigma_alpha_proj_hndl" ~ "Project (hndl inj)",
-      parameter == "sigma_alpha_yr_proj_date" ~ "Project-Year (date)",
-      parameter == "sigma_alpha_yr_proj_fl" ~ "Project-Year (fl)"
+      parameter == "sigma_alpha_yr_proj_phi" ~ "Cohort (phi)",
+      parameter == "sigma_alpha_proj_t_psi" ~ "Study x Interval (psi)",
+      parameter == "sigma_alpha_yr_proj_psi" ~ "Cohort (psi)",
+      parameter == "sigma_alpha_yr_proj_t_p" ~ "Cohort x Interval (p)",
+      parameter == "sigma_alpha_proj_hook" ~ "Study (hook inj)",
+      parameter == "sigma_alpha_proj_hndl" ~ "Study (hndl inj)",
+      parameter == "sigma_alpha_yr_proj_date" ~ "Cohort (date)",
+      parameter == "sigma_alpha_yr_proj_fl" ~ "Cohort (fl)"
     ),
     param_type = case_when(
       str_detect(parameter, "phi") ~ "Survival (phi)",
@@ -1565,14 +1586,14 @@ sigma_long_prior <- prior_samples %>%
   mutate(
     param_label = case_when(
       parameter == "sigma_alpha_t_phi" ~ "Interval (phi)",
-      parameter == "sigma_alpha_yr_proj_phi" ~ "Project-Year (phi)",
-      parameter == "sigma_alpha_proj_t_psi" ~ "Project x Interval (psi)",
-      parameter == "sigma_alpha_yr_proj_psi" ~ "Project-Year (psi)",
-      parameter == "sigma_alpha_yr_proj_t_p" ~ "Project-Year x Interval (p)",
-      parameter == "sigma_alpha_proj_hook" ~ "Project (hook inj)",
-      parameter == "sigma_alpha_proj_hndl" ~ "Project (hndl inj)",
-      parameter == "sigma_alpha_yr_proj_date" ~ "Project-Year (date)",
-      parameter == "sigma_alpha_yr_proj_fl" ~ "Project-Year (fl)"
+      parameter == "sigma_alpha_yr_proj_phi" ~ "Cohort (phi)",
+      parameter == "sigma_alpha_proj_t_psi" ~ "Study x Interval (psi)",
+      parameter == "sigma_alpha_yr_proj_psi" ~ "Cohort (psi)",
+      parameter == "sigma_alpha_yr_proj_t_p" ~ "Cohort x Interval (p)",
+      parameter == "sigma_alpha_proj_hook" ~ "Study (hook inj)",
+      parameter == "sigma_alpha_proj_hndl" ~ "Study (hndl inj)",
+      parameter == "sigma_alpha_yr_proj_date" ~ "Cohort (date)",
+      parameter == "sigma_alpha_yr_proj_fl" ~ "Cohort (fl)"
     ),
     param_type = case_when(
       str_detect(parameter, "phi") ~ "Survival (phi)",
@@ -1596,6 +1617,7 @@ sigma <- ggplot(sigma_combined, aes(x = value, fill = distribution,
     fill = "Distribution",
     color = "Distribution"
   ) +
+  xlim(c(0, 8)) +
   scale_fill_manual(values = c("Prior" = "gray50", "Posterior" = "#E69F00")) +
   scale_color_manual(values = c("Prior" = "gray30", "Posterior" = "#D55E00")) +
   ggsidekick::theme_sleek() +
@@ -1803,6 +1825,11 @@ inj_yday_probs <- ggplot(yday_probs_all,
   facet_wrap(~source,
              labeller = labeller(source = c(hook = "Hook injury",
                                             hndl = "Handling injury"))) +
+  scale_x_continuous(
+    breaks = c(120, 151, 181, 212, 243),
+    labels = format(as.Date(c(120, 151, 181, 212, 243), origin = "2023-01-01"),
+                    "%b %d")
+  ) +
   ggsidekick::theme_sleek() +
   theme(legend.position = "bottom")
 
@@ -1829,10 +1856,10 @@ yp_summary_inj <- bind_rows(
   build_yp_summary(alpha_proj_hook_draws, "hook"),
   build_yp_summary(alpha_proj_hndl_draws, "hndl")
 ) |>
-  left_join(yp_key %>% select(project_n, project) %>% distinct(), 
+  left_join(yp_key %>% select(project_n, project_label) %>% distinct(), 
             by = "project_n")
 
-inj_yp <- ggplot(yp_summary_inj, aes(x = project, y = median)) +
+inj_yp <- ggplot(yp_summary_inj, aes(x = project_label, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
   labs(
@@ -1843,7 +1870,8 @@ inj_yp <- ggplot(yp_summary_inj, aes(x = project, y = median)) +
              labeller = labeller(source = c(hook = "Hook injury",
                                             hndl = "Handling injury"))) +
   ggsidekick::theme_sleek() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.title.x = element_blank())
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), "inj_yp_ranef.png"),
     height = 5, width = 7.5, res = 250, units = "in")

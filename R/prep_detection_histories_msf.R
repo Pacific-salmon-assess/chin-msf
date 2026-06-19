@@ -22,6 +22,15 @@ dat <- readRDS(
       (sst - 32) * 5 / 9,
       sst
     ),
+    # fill in missing hook gaps
+    hook_gap = case_when(
+      is.na(hook_gap) & hook_size == "3" ~ 14, #median for all size 3
+      is.na(hook_gap) & hook_size == "2" ~ 12, #arbitrary step down (only 3 obs so small effect)
+      TRUE ~ hook_gap
+    ),
+    net_use = ifelse(
+      treatment == "0", "no", "yes"
+    ),
     # define new injury score (discuss with KZ and SJ)
     hook_inj = case_when(
       eye_wound > 1 | bleed == 3 ~ 2,
@@ -49,7 +58,6 @@ dat <- readRDS(
     # !(year == "2025" & project == "cr-psc"),
     !is.na(acoustic)
   )
-
 
 
 ## DETECTIONS DATA -------------------------------------------------------------
@@ -91,8 +99,8 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
   left_join(
     ., 
     dat %>% 
-      select(vemco_code, fish, release_time, hndl_inj, hook_inj, stock,
-             stock_group, fl, year, project), 
+      select(vemco_code, fish, release_time, hook_gap, net_use, hndl_inj, 
+             hook_inj, stock, stock_group, fl, year, project), 
     by = "vemco_code") %>% 
   mutate(
     det = 1,
@@ -161,51 +169,52 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
     )
   ) 
 
-mort_code <- det_dat1 %>% 
-  filter(
-    marine_harvest == "yes"
-  ) %>% 
-  pull(vemco_code) %>% 
-  unique()
 
-det_dat1 %>% 
-  filter(vemco_code %in% mort_code) %>% 
-  select(vemco_code, hndl_inj, hook_inj) %>% 
-  distinct() %>% 
-  group_by(hook_inj) %>% 
-  tally()
-
-# check locations
-w_can <- map_data("worldHires", region = c("usa", "canada")) %>%
-  filter(long < -110) 
-base_map <- ggplot() +
-  geom_polygon(data = w_can, mapping = aes(x = long, y = lat, group = group), 
-               color = "black", fill = "darkgrey") + 
-  labs(x = "", y = "") +
-  ggsidekick::theme_sleek() +
-  theme(strip.background = element_rect(colour="white", fill="white"),
-        legend.position = "top") +
-  coord_fixed(xlim = c(-128.5, -122), ylim = c(48, 51), ratio = 1.3) 
-
-dd_locs <- det_dat1 %>%
-  mutate(
-    rec = ifelse(receiver == "caught", "capture", "acoustic")
-  ) %>% 
-  select(latitude, longitude, region, rec, marine, station_name
-         ) %>%
-  distinct() %>%
-  filter(!is.na(latitude))
-
-base_map +
-  geom_point(
-    data = dd_locs %>% filter(region == "wcvi", latitude > 49.15),
-    aes(x = longitude, y = latitude,
-        color = station_name
-        )
-  ) +
-  coord_sf(xlim = c(-125.25, -124.5), ylim = c(49.1, 49.5)) +
-  # coord_sf(xlim = c(-128.5, -122), ylim = c(46, 51)) +
-  ggsidekick::theme_sleek()
+# mort_code <- det_dat1 %>% 
+#   filter(
+#     marine_harvest == "yes"
+#   ) %>% 
+#   pull(vemco_code) %>% 
+#   unique()
+# 
+# det_dat1 %>% 
+#   filter(vemco_code %in% mort_code) %>% 
+#   select(vemco_code, hndl_inj, hook_inj) %>% 
+#   distinct() %>% 
+#   group_by(hook_inj) %>% 
+#   tally()
+# 
+# # check locations
+# w_can <- map_data("worldHires", region = c("usa", "canada")) %>%
+#   filter(long < -110) 
+# base_map <- ggplot() +
+#   geom_polygon(data = w_can, mapping = aes(x = long, y = lat, group = group), 
+#                color = "black", fill = "darkgrey") + 
+#   labs(x = "", y = "") +
+#   ggsidekick::theme_sleek() +
+#   theme(strip.background = element_rect(colour="white", fill="white"),
+#         legend.position = "top") +
+#   coord_fixed(xlim = c(-128.5, -122), ylim = c(48, 51), ratio = 1.3) 
+# 
+# dd_locs <- det_dat1 %>%
+#   mutate(
+#     rec = ifelse(receiver == "caught", "capture", "acoustic")
+#   ) %>% 
+#   select(latitude, longitude, region, rec, marine, station_name
+#          ) %>%
+#   distinct() %>%
+#   filter(!is.na(latitude))
+# 
+# base_map +
+#   geom_point(
+#     data = dd_locs %>% filter(region == "wcvi", latitude > 49.15),
+#     aes(x = longitude, y = latitude,
+#         color = station_name
+#         )
+#   ) +
+#   coord_sf(xlim = c(-125.25, -124.5), ylim = c(49.1, 49.5)) +
+#   # coord_sf(xlim = c(-128.5, -122), ylim = c(46, 51)) +
+#   ggsidekick::theme_sleek()
 
 
 
@@ -384,7 +393,7 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
         ., 
         dat %>% 
           select(fish, vemco_code, project, yday, year, fl, stock_group, 
-                 hook_inj, hndl_inj),
+                 hook_gap, net_use, hook_inj, hndl_inj),
         by = "fish"
       ) 
   } else {

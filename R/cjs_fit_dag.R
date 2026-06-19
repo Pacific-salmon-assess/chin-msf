@@ -28,6 +28,9 @@ det_dat <- det_mat  %>%
       as.factor(),
     year_project = paste(year, project, sep = "_") %>% 
       as.factor(),
+    net_use_n = as.numeric(as.factor(net_use)),
+    hook_gap_z = scale(hook_gap) %>% 
+      as.numeric(),
     yday_z = scale(yday) %>%
       as.numeric(),
     fl_z = scale(fl) %>% 
@@ -122,35 +125,37 @@ y <- det_dat %>%
   ) %>% 
   as.matrix()
 
-# calculate empirical obs mort rate
-first <- apply(y, 1, function(yi) {
-  hit <- which(yi %in% c(1, 2, 3))
-  if (length(hit) == 0) 0L else hit[1]
-})
 
-# last: occasion of last detection (any code 1, 2, or 3)
-last <- apply(y, 1, function(yi) {
-  hit <- which(yi %in% c(1, 2, 3))
-  if (length(hit) == 0) 0L else hit[length(hit)]
-})
-
-# harvest_time: occasion of code-3 event, NA if none
-harvest_time <- apply(y, 1, function(yi) {
-  hit <- which(yi == 3)
-  if (length(hit) == 0) NA_integer_ else hit[1]
-})
-
-h <- numeric(ncol(y) - 1)
-for (t in 1:(ncol(y) - 1)) {
-  # at risk entering interval t -> t+1:
-  # released at or before t, and not yet harvested or exited before t
-  already_removed <- !is.na(harvest_time) & harvest_time <= t
-  not_yet_released <- first == 0 | first > t
-  at_risk <- sum(!already_removed & !not_yet_released)
-  
-  harvested_in_t <- sum(!is.na(harvest_time) & harvest_time == t + 1)
-  h[t] <- if (at_risk > 0) harvested_in_t / at_risk else 0
-}
+# # NO LONGER NEEDED DUE TO RIGHT CENSORING
+# # calculate empirical obs mort rate
+# first <- apply(y, 1, function(yi) {
+#   hit <- which(yi %in% c(1, 2, 3))
+#   if (length(hit) == 0) 0L else hit[1]
+# })
+# 
+# # last: occasion of last detection (any code 1, 2, or 3)
+# last <- apply(y, 1, function(yi) {
+#   hit <- which(yi %in% c(1, 2, 3))
+#   if (length(hit) == 0) 0L else hit[length(hit)]
+# })
+# 
+# # harvest_time: occasion of code-3 event, NA if none
+# harvest_time <- apply(y, 1, function(yi) {
+#   hit <- which(yi == 3)
+#   if (length(hit) == 0) NA_integer_ else hit[1]
+# })
+# 
+# h <- numeric(ncol(y) - 1)
+# for (t in 1:(ncol(y) - 1)) {
+#   # at risk entering interval t -> t+1:
+#   # released at or before t, and not yet harvested or exited before t
+#   already_removed <- !is.na(harvest_time) & harvest_time <= t
+#   not_yet_released <- first == 0 | first > t
+#   at_risk <- sum(!already_removed & !not_yet_released)
+#   
+#   harvested_in_t <- sum(!is.na(harvest_time) & harvest_time == t + 1)
+#   h[t] <- if (at_risk > 0) harvested_in_t / at_risk else 0
+# }
 
 stan_data <- list(
   nind = length(unique(det_dat$fish)),
@@ -161,20 +166,22 @@ stan_data <- list(
   n_proj = length(unique(det_dat$project_n)),
   proj = det_dat$project_n,
   tag_date_z = det_dat$yday_z,
+  net_use = det_dat$net_use_n,
+  hook_gap_z = det_dat$hook_gap_z,
   fl_z = det_dat$fl_z,
   n_injury = length(unique(det_dat$hook_inj)),
   hook_injury = det_dat$hook_inj + 1,
   hndl_injury = det_dat$hndl_inj + 1,
   # alpha_injury = c(2, 3, 3), # data informed asymmetric prior but only weakly informative
   alpha_injury = c(2, 3), # data informed asymmetric prior but only weakly informative
-  sg_terminal = det_dat$sg_terminal + 1,
-  h = h
+  sg_terminal = det_dat$sg_terminal + 1#,
+  # h = h
 )
 
 
 # set up dirs
-mod_name <- "v4.3"
-file_name <- "v4.3_25day"
+mod_name <- "v4.5"
+file_name <- "v4.5_25day"
 
 model_file <- here::here(
   "stan", 

@@ -222,26 +222,32 @@ dag {
 # simplified minimal DAG
 msf_dag <- dagitty('
 dag {
-"fork length" [exposure,pos="0.131,0.657"]
-"observed survival" [outcome,pos="0.528,1.089"]
-"project-year" [adjusted,pos="0.039,0.248"]
+"fork length" [exposure,pos="0.129,0.679"]
+"observed survival" [outcome,pos="0.481,1.090"]
+"project-year" [adjusted,pos="0.147,0.394"]
 "tagging date" [exposure,pos="0.364,0.478"]
 "true survival" [latent,pos="0.374,1.087"]
-hndl_inj [exposure,pos="0.273,0.677"]
-hook_inj [exposure,pos="0.052,0.923"]
+hndl_inj [exposure,pos="0.310,0.802"]
+hook_burden [pos="0.308,0.573"]
+hook_inj [exposure,pos="0.336,0.703"]
+net_use [pos="0.266,0.632"]
 "fork length" -> "true survival"
 "fork length" -> hndl_inj
 "fork length" -> hook_inj
-"project-year" -> "fork length"
+"fork length" <-> "project-year"
 "project-year" -> "tagging date"
 "project-year" -> "true survival"
 "project-year" -> hndl_inj
 "project-year" -> hook_inj
 "tagging date" -> "fork length"
 "tagging date" -> "true survival"
+"tagging date" -> hndl_inj
+"tagging date" -> hook_inj
 "true survival" -> "observed survival"
 hndl_inj -> "true survival"
+hook_burden -> hook_inj
 hook_inj -> "true survival"
+net_use -> hndl_inj
 }
 '
 )

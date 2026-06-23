@@ -1645,10 +1645,10 @@ ord_logistic_probs <- function(mu, cuts) {
   diff(c(0, cum_p))
 }
 
-n_injury     <- stan_data$n_injury
-injury_labels <- c("Negligible", "Minor", "Moderate")[seq_len(n_injury)]  # adjust if n_injury != 3
-new_fl_seq   <- seq(-2.3, 2.4, length = 100)
-n_draws      <- nrow(draws)
+n_injury <- stan_data$n_injury
+injury_labels <- c("Negligible", "Minor", "Moderate")[seq_len(n_injury)] 
+new_fl_seq <- seq(-2.3, 2.4, length = 100)
+n_draws <- nrow(draws)
 
 
 beta_fl_hook_draws <- as.vector(draws[, "beta_fl_hook"])
@@ -1669,10 +1669,10 @@ alpha_proj_hndl_draws <- as.matrix(
 
 beta_summary <- data.frame(
   parameter = c("beta_fl_hook", "beta_fl_hndl"),
-  source    = c("hook", "hndl"),
-  median    = c(median(beta_fl_hook_draws), median(beta_fl_hndl_draws)),
-  lower_90  = c(quantile(beta_fl_hook_draws, 0.05), quantile(beta_fl_hndl_draws, 0.05)),
-  upper_90  = c(quantile(beta_fl_hook_draws, 0.95), quantile(beta_fl_hndl_draws, 0.95))
+  source = c("hook", "hndl"),
+  median = c(median(beta_fl_hook_draws), median(beta_fl_hndl_draws)),
+  lower_90 = c(quantile(beta_fl_hook_draws, 0.05), quantile(beta_fl_hndl_draws, 0.05)),
+  upper_90 = c(quantile(beta_fl_hook_draws, 0.95), quantile(beta_fl_hndl_draws, 0.95))
 )
 
 phi_beta_inj <- ggplot(beta_summary, aes(x = source, y = median)) +
@@ -1704,23 +1704,23 @@ build_fl_probs <- function(beta_draws, cuts_draws, fl_seq) {
   
   do.call(rbind, lapply(seq_len(n_injury), function(k) {
     data.frame(
-      fl_z      = fl_seq,
-      category  = k,
-      median    = apply(prob_calcs[, , k], 2, median),
-      lower_90  = apply(prob_calcs[, , k], 2, quantile, probs = 0.05),
-      upper_90  = apply(prob_calcs[, , k], 2, quantile, probs = 0.95)
+      fl_z = fl_seq,
+      category = k,
+      median = apply(prob_calcs[, , k], 2, median),
+      lower_90 = apply(prob_calcs[, , k], 2, quantile, probs = 0.05),
+      upper_90 = apply(prob_calcs[, , k], 2, quantile, probs = 0.95)
     )
   }))
 }
 
 fl_probs_hook <- build_fl_probs(beta_fl_hook_draws, c_hook_draws, new_fl_seq) |>
   mutate(source = "hook",
-         fl     = (fl_z * sd(det_dat$fl)) + mean(det_dat$fl),
+         fl = (fl_z * sd(det_dat$fl)) + mean(det_dat$fl),
          injury_label = factor(category, labels = injury_labels))
 
 fl_probs_hndl <- build_fl_probs(beta_fl_hndl_draws, c_hndl_draws, new_fl_seq) |>
   mutate(source = "hndl",
-         fl     = (fl_z * sd(det_dat$fl)) + mean(det_dat$fl),
+         fl = (fl_z * sd(det_dat$fl)) + mean(det_dat$fl),
          injury_label = factor(category, labels = injury_labels))
 
 fl_probs_all <- bind_rows(fl_probs_hook, fl_probs_hndl)
@@ -1732,10 +1732,10 @@ inj_fl_probs <- ggplot(fl_probs_all,
   geom_line(linewidth = 0.9) +
   scale_y_continuous(limits = c(0, 1), labels = scales::percent_format(1)) +
   labs(
-    x      = "Fork Length",
-    y      = "P(injury = k)",
+    x = "Fork Length",
+    y = "P(injury = k)",
     colour = "Injury category",
-    fill   = "Injury category"
+    fill = "Injury category"
   ) +
   facet_wrap(~source,
              labeller = labeller(source = c(hook = "Hook injury",
@@ -1749,8 +1749,38 @@ inj_fl_probs
 dev.off()
 
 
+
+# visualize effect of hook gap and hook gap:fl interaction on hooking injuries
+beta_gap_hook_draws <- as.vector(draws[, "beta_gap_hook"])
+hist(beta_gap_hook_draws)
+
+beta_int_hook_draws <- as.vector(draws[, "beta_int_hook"])
+hist(beta_int_hook_draws)
+
+new_gap_seq <- seq(-1.2, 2.9, length = 100)
+prob_calcs_gap <- array(NA, dim = c(n_draws, length(new_gap_seq), n_injury))
+
+for (i in seq_along(new_gap_seq)) {
+  mu <- beta_gap_hook_draws * new_gap_seq[i]   # n_draws-length vector
+  for (d in seq_len(n_draws)) {
+    prob_calcs_gap[d, i, ] <- ord_logistic_probs(mu[d], c_hook_draws[d, ])
+  }
+}
+
+do.call(rbind, lapply(seq_len(n_injury), function(k) {
+  data.frame(
+    fl_z = fl_seq,
+    category = k,
+    median = apply(prob_calcs[, , k], 2, median),
+    lower_90 = apply(prob_calcs[, , k], 2, quantile, probs = 0.05),
+    upper_90 = apply(prob_calcs[, , k], 2, quantile, probs = 0.95)
+  )
+}))
+
+
+
 # as above but with date
-new_day_seq   <- seq(-1.96, 1.76, length = 100)
+new_day_seq <- seq(-1.96, 1.76, length = 100)
 
 beta_date_hook_draws <- as.vector(draws[, "beta_date_hook"])
 beta_date_hndl_draws <- as.vector(draws[, "beta_date_hndl"])

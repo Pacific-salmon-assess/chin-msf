@@ -238,8 +238,17 @@ model {
   for (i in 1:nind) {
     
     // injury submodels
-    hook_injury[i] ~ ordered_logistic(beta_date_hook * tag_date_z[i] + beta_fl_hook * fl_z[i] + beta_gap_hook * hook_gap_z[i] + beta_int_hook * fl_z[i] * hook_gap_z[i] + alpha_proj_hook[proj[i]], c_hook);
-    hndl_injury[i] ~ ordered_logistic(beta_date_hndl * tag_date_z[i] + beta_fl_hndl * fl_z[i] + beta_net_hndl * (net_use[i] - 1) + alpha_proj_hndl[proj[i]], c_hndl);
+    hook_injury[i] ~ ordered_logistic(beta_date_hook * tag_date_z[i] + 
+                                      beta_fl_hook * fl_z[i] + 
+                                      beta_gap_hook * hook_gap_z[i] + 
+                                      beta_int_hook * fl_z[i] * hook_gap_z[i] + 
+                                      alpha_proj_hook[proj[i]], 
+                                      c_hook);
+    hndl_injury[i] ~ ordered_logistic(beta_date_hndl * tag_date_z[i] + 
+                                      beta_fl_hndl * fl_z[i] + 
+                                      beta_net_hndl * (net_use[i] - 1) +
+                                      alpha_proj_hndl[proj[i]], 
+                                      c_hndl);
 
     // fl submodel
     fl_z[i] ~ normal(beta_date_fl * tag_date_z[i] + alpha_yr_proj_fl[yr_proj[i]], sigma_fl);

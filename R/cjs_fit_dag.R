@@ -21,14 +21,14 @@ det_mat <- det_mat_list$det_mat_25
 det_dat <- det_mat  %>% 
   filter(
     !project %in% c("cr-jdf", "cr-psc")
-  ) %>% 
+  ) %>%
   droplevels() %>% 
   mutate(
     project = ifelse(project == "cr", "cr-di", project) %>% 
       as.factor(),
     year_project = paste(year, project, sep = "_") %>% 
       as.factor(),
-    net_use_n = as.numeric(as.factor(net_use)),
+    net_use_n = as.numeric(as.factor(net_use)) - 1,
     hook_gap_z = scale(hook_gap) %>% 
       as.numeric(),
     yday_z = scale(yday) %>%
@@ -46,6 +46,19 @@ det_dat <- det_mat  %>%
       project == "msf" & stock_group %in% c("Col") ~ 1,
       TRUE ~ 0
     )
+  ) %>% 
+  # add within project hook gap and net use for mundlak decomp
+  group_by(
+    project
+  ) %>% 
+  mutate(
+    project_mean_hook_gap = mean(hook_gap_z),
+    project_mean_net_use = mean(net_use_n)
+  ) %>% 
+  ungroup() %>% 
+  mutate(
+    hook_gap_within = hook_gap_z - project_mean_hook_gap,
+    net_use_within = net_use_n - project_mean_net_use
   )
 
 
@@ -166,22 +179,24 @@ stan_data <- list(
   n_proj = length(unique(det_dat$project_n)),
   proj = det_dat$project_n,
   tag_date_z = det_dat$yday_z,
-  net_use = det_dat$net_use_n,
-  hook_gap_z = det_dat$hook_gap_z,
+  # net_use = det_dat$net_use_n,
+  # hook_gap_z = det_dat$hook_gap_z,
+  hook_gap_within = det_dat$hook_gap_within,
+  project_mean_hook_gap = det_dat$project_mean_hook_gap,
+  net_use_within = det_dat$net_use_within,
+  project_mean_net_use = det_dat$project_mean_net_use,
   fl_z = det_dat$fl_z,
   n_injury = length(unique(det_dat$hook_inj)),
   hook_injury = det_dat$hook_inj + 1,
   hndl_injury = det_dat$hndl_inj + 1,
-  # alpha_injury = c(2, 3, 3), # data informed asymmetric prior but only weakly informative
   alpha_injury = c(2, 3), # data informed asymmetric prior but only weakly informative
-  sg_terminal = det_dat$sg_terminal + 1#,
-  # h = h
+  sg_terminal = det_dat$sg_terminal + 1
 )
 
 
 # set up dirs
-mod_name <- "v4.5"
-file_name <- "v4.5_25day"
+mod_name <- "v4.6"
+file_name <- "v4.6_25day"
 
 model_file <- here::here(
   "stan", 
@@ -194,20 +209,20 @@ if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
 
 mod <- cmdstan_model(model_file)
 
-# fit <- mod$sample(
-#   data = stan_data,
-#   chains = 6,
-#   parallel_chains = 6,
-#   iter_warmup = 750,
-#   iter_sampling = 1500,
-#   seed = 123
-# )
-# 
-# # save draws
-# draws <- fit$draws(format = "draws_matrix")
-# saveRDS(draws,
-#         here::here("data", "model_fits", 
-#                    paste("draws_", file_name, ".rds", sep = "")))
+fit <- mod$sample(
+  data = stan_data,
+  chains = 6,
+  parallel_chains = 6,
+  iter_warmup = 750,
+  iter_sampling = 1500,
+  seed = 123
+)
+
+# save draws
+draws <- fit$draws(format = "draws_matrix")
+saveRDS(draws,
+        here::here("data", "model_fits",
+                   paste("draws_", file_name, ".rds", sep = "")))
 
 draws <- readRDS(here::here("data", "model_fits", 
                             paste("draws_", file_name, ".rds", sep = "")))
@@ -1070,7 +1085,7 @@ dev.off()
 
 
 ## net use
-beta_net_hndl_draws         <- as.vector(draws[, "beta_net_hndl"])         # net_use effect on handling injury
+beta_net_hndl_draws <- as.vector(draws[, "beta_net_hndl_within"])         # net_use effect on handling injury
 
 phi_net <- matrix(NA, nrow = n_draws, ncol = 2)
 colnames(phi_net) <- c("No net", "Net used")
@@ -1127,10 +1142,12 @@ dev.off()
 
 
 ## hook size 
-beta_hooksize_hook_draws    <- as.vector(draws[, "beta_gap_hook"])    # hook gap main effect on hook injury
+beta_hooksize_hook_draws <- as.vector(draws[, "beta_gap_hook_within"])    # hook gap main effect on hook injury
 beta_fl_hooksize_hook_draws <- as.vector(draws[, "beta_int_hook"]) # FL x hook gap interaction
 
-hooksize_seq <- seq(min(det_dat$hook_gap_z), max(det_dat$hook_gap_z), length = 100)
+hooksize_seq <- seq(
+  min(det_dat$hook_gap_within), max(det_dat$hook_gap_within), length = 100
+  )
 
 fl_levels <- c(
   "10th percentile" = quantile(det_dat$fl_z, 0.1) %>% as.numeric(),
@@ -1201,9 +1218,7 @@ phi_hooksize_effects <- bind_rows(
 # substantial overlap amongst fork lengths so only present median
 phi_hooksize_plot <- ggplot(
   phi_hooksize_effects %>% filter(fl_level == "Median"),
-  aes(x = hook_gap, y = median#, 
-      #colour = fl_level, fill = fl_level, linetype = fl_level
-      )
+  aes(x = hook_gap, y = median)
 ) +
   geom_ribbon(
     aes(ymin = lower_90, ymax = upper_90),
@@ -1213,22 +1228,6 @@ phi_hooksize_plot <- ggplot(
     aes(linewidth = fl_level == "Mean FL"),
     colour = "#A50026"
   ) +
-  # scale_colour_manual(
-  #   values = hook_col_pal,
-  #   name = "Body size"
-  # ) +
-  # scale_fill_manual(
-  #   values = hook_col_pal,
-  #   name = "Body size"
-  # ) +
-  # scale_linetype_manual(
-  #   values = c(
-  #     "10th percentile" = "dashed",
-  #     "Median" = "solid",
-  #     "90th percentile" = "dashed"
-  #   ),
-  #   name = "Body size"
-  # ) +
   scale_linewidth_manual(values = c(`TRUE` = 0.9, `FALSE` = 0.5), guide = "none") +
   labs(x = "Hook Gap (mm)", y = "Survival Probability") +
   ggsidekick::theme_sleek() +
@@ -1282,10 +1281,7 @@ date_p10 <- unname(
   (quantile(det_dat$yday, 0.10) - mean(det_dat$yday)) / sd(det_dat$yday)
   )
 hooksize_mean <- 0
-hooksize_p90 <- unname(
-  (quantile(det_dat$hook_gap, 0.90) - mean(det_dat$hook_gap)) /
-    sd(det_dat$hook_gap)
-  )
+hooksize_p90 <- unname(quantile(det_dat$hook_gap_within, 0.90))
 
 # ------------------------------------------------------------
 # Reference: deterministic zero injury (not injury "implied" by
@@ -1839,7 +1835,7 @@ dev.off()
 
 
 # visualize effect of hook gap and hook gap:fl interaction on hooking injuries
-beta_gap_hook_draws <- as.vector(draws[, "beta_gap_hook"])
+beta_gap_hook_draws <- as.vector(draws[, "beta_gap_hook_within"])
 beta_fl_hook_draws  <- as.vector(draws[, "beta_fl_hook"])
 beta_int_hook_draws <- as.vector(draws[, "beta_int_hook"])
 
@@ -1850,7 +1846,9 @@ fl_labels <- paste0(
   round(fl_quantiles), " mm (", c("10th", "50th", "90th"), " pctile)"
   )
 
-new_gap_seq <- seq(-1.2, 2.9, length = 100)
+new_gap_seq <- seq(
+  min(det_dat$hook_gap_within), max(det_dat$hook_gap_within), length = 100
+  )
 prob_calcs_gap <- array(
   NA, dim = c(n_draws, length(new_gap_seq), length(fl_z_levels), n_injury)
   )
@@ -2026,7 +2024,7 @@ dev.off()
 
 
 ## net effect on handling injuries
-beta_net_hndl_draws <- as.vector(draws[, "beta_net_hndl"])
+beta_net_hndl_draws <- as.vector(draws[, "beta_net_hndl_within"])
 
 net_levels <- c(0, 1)              # 0 = no net (baseline), 1 = net used
 net_labels <- c("No net", "Net used")
@@ -2135,7 +2133,6 @@ inj_yp <- ggplot(yp_summary_inj, aes(x = project_label, y = median)) +
         axis.title.x = element_blank())
 
 
-## NOTE CONFOUND WITH NET USE
 png(here::here("figs", paste("cjs_", file_name, sep = ""), "inj_yp_ranef.png"),
     height = 5, width = 7.5, res = 250, units = "in")
 inj_yp

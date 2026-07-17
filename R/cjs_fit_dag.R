@@ -253,6 +253,72 @@ summary_all %>%
   filter(ess_bulk < 1000 | ess_tail < 1000 | rhat > 1.01)
 
 
+draws_new <- draws
+draws_old <- readRDS(here::here("data", "model_fits", 
+                                paste("draws_", "v4.5_25day", ".rds", sep = "")))
+
+
+msf_2025_yrproj_idx <- 8
+msf_2024_yrproj_idx <- 7
+
+# Build column names for all phi[i, t] for those fish
+phi_cols_msf <- as.vector(outer(
+  msf_2025_idx,
+  seq_len(n_occ_minus_1),
+  function(i, t) paste0("phi[", i, ",", t, "]")
+))
+
+# Check they exist in draws (good sanity check before subsetting)
+stopifnot(all(phi_cols_msf %in% colnames(draws_new)))
+
+# Extract and summarize by interval, averaged over msf fish
+phi_msf <- draws_new[, phi_cols_msf, drop = FALSE]
+
+# Posterior median per fish-interval combination
+phi_msf_summary <- data.frame(
+  col    = phi_cols_msf,
+  median = apply(phi_msf, 2, median)
+) |>
+  mutate(
+    fish_idx = as.integer(sub("phi\\[(\\d+),(\\d+)\\]", "\\1", col)),
+    interval = as.integer(sub("phi\\[(\\d+),(\\d+)\\]", "\\2", col))
+  ) |>
+  group_by(interval) |>
+  summarize(mean_phi = mean(median), .groups = "drop")
+
+
+phi_cols_msf_v45 <- phi_cols_msf  # same column names if fish indices are stable
+
+phi_compare <- data.frame(
+  interval = seq_len(n_occ_minus_1),
+  v46 = phi_msf_summary$mean_phi,
+  v45 = apply(draws_old[, phi_cols_msf_v45], 2, median) |>
+    tapply(
+      as.integer(sub("phi\\[(\\d+),(\\d+)\\]", "\\2", phi_cols_msf_v45)),
+      mean
+    )
+) |>
+  mutate(delta = v46 - v45)
+
+
+
+msf_2025_fish_idx <- which(det_dat$year_project == "2025_msf")
+
+# Psi at each interval for 2025_msf fish -- should reflect their 44% exit rate
+psi_cols_msf25 <- paste0("psi[", msf_2025_fish_idx[1], ",", seq_len(n_occ_minus_1), "]")
+cat("Psi probability profile, first 2025_msf fish:\n")
+print(apply(draws[, psi_cols_msf25], 2, median))
+
+# p at terminal occasion for 2025_msf fish
+p_terminal_cols <- paste0("p[", msf_2025_fish_idx, ",", stan_data$n_occasions, "]")
+cat("\nMedian terminal p for 2025_msf fish:", median(draws[, p_terminal_cols[1]]), "\n")
+
+# Compare to 2024_msf
+msf_2024_fish_idx <- which(det_dat$year_project == "2024_msf")
+p_terminal_cols_24 <- paste0("p[", msf_2024_fish_idx, ",", stan_data$n_occasions, "]")
+cat("Median terminal p for 2024_msf fish:", median(draws[, p_terminal_cols_24[1]]), "\n")
+
+
 ## HELPER FUNCTIONS ------------------------------------------------------------
 
 ord_logistic_probs <- function(mu, cuts) {
@@ -1255,8 +1321,8 @@ cowplot::plot_grid(
   phi_date_total_plot + theme(legend.position = "none", axis.title.y = element_blank()),
   phi_hook_injury + theme(axis.title.y = element_blank()),
   phi_handle_injury + theme(axis.title.y = element_blank()),
-  phi_net_plot + theme(axis.title.y = element_blank()), 
   phi_hooksize_plot + theme(axis.title.y = element_blank()),
+  phi_net_plot + theme(axis.title.y = element_blank()), 
   nrow = 3
 )
 dev.off()

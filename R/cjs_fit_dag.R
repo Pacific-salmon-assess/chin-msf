@@ -17,49 +17,58 @@ det_mat_list <- readRDS(
 
 
 ## import biological data
-det_mat <- det_mat_list$det_mat_25 
-det_dat <- det_mat  %>% 
-  filter(
-    !project %in% c("cr-jdf", "cr-psc")
-  ) %>%
-  droplevels() %>% 
-  mutate(
-    project = ifelse(project == "cr", "cr-di", project) %>% 
-      as.factor(),
-    year_project = paste(year, project, sep = "_") %>% 
-      as.factor(),
-    net_use_n = as.numeric(as.factor(net_use)) - 1,
-    hook_gap_z = scale(hook_gap) %>% 
-      as.numeric(),
-    yday_z = scale(yday) %>%
-      as.numeric(),
-    fl_z = scale(fl) %>% 
-      as.numeric(),
-    project_n = as.numeric(project),
-    year_project_n = as.numeric(year_project),
-    fish_n = row_number(),
-    # define individuals with high probability of observing terminal detection
-    # (i.e. exit) based on stock, year and project
-    sg_terminal = case_when(
-      project == "cr-bam" & stock_group == "WCVI" ~ 1,
-      stock_group %in% c("Fraser", "S_Puget") ~ 1,
-      project == "msf" & stock_group %in% c("Col") ~ 1,
-      TRUE ~ 0
-    )
-  ) %>% 
-  # add within project hook gap and net use for mundlak decomp
-  group_by(
-    project
-  ) %>% 
-  mutate(
-    project_mean_hook_gap = mean(hook_gap_z),
-    project_mean_net_use = mean(net_use_n)
-  ) %>% 
-  ungroup() %>% 
-  mutate(
-    hook_gap_within = hook_gap_z - project_mean_hook_gap,
-    net_use_within = net_use_n - project_mean_net_use
-  )
+det_dat_list <- purrr::map(
+  det_mat_list, 
+  function (x) {
+    x %>% 
+      filter(
+        !project %in% c("cr-jdf", "cr-psc")
+      ) %>%
+      droplevels() %>% 
+      mutate(
+        project = ifelse(project == "cr", "cr-di", project) %>% 
+          as.factor(),
+        year_project = paste(year, project, sep = "_") %>% 
+          as.factor(),
+        net_use_n = as.numeric(as.factor(net_use)) - 1,
+        hook_gap_z = scale(hook_gap) %>% 
+          as.numeric(),
+        yday_z = scale(yday) %>%
+          as.numeric(),
+        fl_z = scale(fl) %>% 
+          as.numeric(),
+        project_n = as.numeric(project),
+        year_project_n = as.numeric(year_project),
+        fish_n = row_number(),
+        # define individuals with high probability of observing terminal detection
+        # (i.e. exit) based on stock, year and project
+        sg_terminal = case_when(
+          project == "cr-bam" & stock_group == "WCVI" ~ 1,
+          stock_group %in% c("Fraser", "S_Puget") ~ 1,
+          project == "msf" & stock_group %in% c("Col") ~ 1,
+          TRUE ~ 0
+        )
+      ) %>% 
+      # add within project hook gap and net use for mundlak decomp
+      group_by(
+        project
+      ) %>% 
+      mutate(
+        project_mean_hook_gap = mean(hook_gap_z),
+        project_mean_net_use = mean(net_use_n)
+      ) %>% 
+      ungroup() %>% 
+      mutate(
+        hook_gap_within = hook_gap_z - project_mean_hook_gap,
+        net_use_within = net_use_n - project_mean_net_use
+      ) 
+  }
+)
+names(det_dat_list) <- names(det_mat_list)
+
+
+# focus on 25 day 
+det_dat <- det_dat_list$det_mat_25
 
 
 yp_key <- det_dat %>% 
@@ -78,9 +87,13 @@ yp_key <- det_dat %>%
 
 # identify detection timestamp columns (variable based on input matrix) and
 # clean for use as factor levels
-det_colnames <- colnames(det_mat) %>% 
-  grep("^det_", x = ., value = TRUE) %>% 
-  sub("^det_", "", x = .)
+det_colnames_list <- purrr::map(
+  det_mat_list, 
+  ~ colnames(.x) %>% 
+    grep("^det_", x = ., value = TRUE) %>% 
+    sub("^det_", "", x = .)
+)
+
 
 det_dat_long <- det_dat %>% 
   pivot_longer(
@@ -90,7 +103,7 @@ det_dat_long <- det_dat %>%
   mutate(
     interval = factor(
       interval,
-      levels = det_colnames
+      levels = det_colnames_list[[2]]
     ),
     interval_n = as.numeric(interval)
   ) 
@@ -132,97 +145,84 @@ ggplot(det_dat, aes(x = project, fill = as.factor(hndl_inj))) +
 
 ## MODEL FIT -------------------------------------------------------------------
 
-y <- det_dat %>% 
-  select(
-    starts_with("det_")
-  ) %>% 
-  as.matrix()
+fit_foo <- function(det_dat, file_name = "25day", mod_name = "v4.6") {
+  y <- det_dat %>% 
+    select(
+      starts_with("det_")
+    ) %>% 
+    as.matrix()
+  
+  stan_data <- list(
+    nind = length(unique(det_dat$fish)),
+    y = y,
+    n_occasions = ncol(y),
+    n_yr_proj = length(unique(det_dat$year_project_n)),
+    yr_proj = det_dat$year_project_n,
+    n_proj = length(unique(det_dat$project_n)),
+    proj = det_dat$project_n,
+    tag_date_z = det_dat$yday_z,
+    # net_use = det_dat$net_use_n,
+    # hook_gap_z = det_dat$hook_gap_z,
+    hook_gap_within = det_dat$hook_gap_within,
+    project_mean_hook_gap = det_dat$project_mean_hook_gap,
+    net_use_within = det_dat$net_use_within,
+    project_mean_net_use = det_dat$project_mean_net_use,
+    fl_z = det_dat$fl_z,
+    n_injury = length(unique(det_dat$hook_inj)),
+    hook_injury = det_dat$hook_inj + 1,
+    hndl_injury = det_dat$hndl_inj + 1,
+    alpha_injury = c(2, 3), # data informed asymmetric prior but only weakly informative
+    sg_terminal = det_dat$sg_terminal + 1
+  )
+  
+  # set up dirs
+  file_name <- paste(mod_name, file_name, sep = "_")#"v4.6_25day"
+  
+  model_file <- here::here(
+    "stan", 
+    paste("msf-cjs-", mod_name, ".stan", sep = "")
+  )
+  
+  fig_dir <- here::here("figs", paste0("cjs_", file_name))
+  if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
+  
+  
+  mod <- cmdstan_model(model_file)
+  
+  fit <- mod$sample(
+    data = stan_data,
+    chains = 6,
+    parallel_chains = 6,
+    iter_warmup = 750,
+    iter_sampling = 1500,
+    seed = 123
+  )
+  
+  return(fit)
+}
 
+fit_15day <- fit_foo(det_dat_list$det_mat_15, file_name = "15day", 
+                     mod_name = "v4.6")
+fit_25day <- fit_foo(det_dat_list$det_mat_25, file_name = "25day", 
+                     mod_name = "v4.6")
+fit_50day <- fit_foo(det_dat_list$det_mat_50, file_name = "50day", 
+                     mod_name = "v4.6")
 
-# # NO LONGER NEEDED DUE TO RIGHT CENSORING
-# # calculate empirical obs mort rate
-# first <- apply(y, 1, function(yi) {
-#   hit <- which(yi %in% c(1, 2, 3))
-#   if (length(hit) == 0) 0L else hit[1]
-# })
-# 
-# # last: occasion of last detection (any code 1, 2, or 3)
-# last <- apply(y, 1, function(yi) {
-#   hit <- which(yi %in% c(1, 2, 3))
-#   if (length(hit) == 0) 0L else hit[length(hit)]
-# })
-# 
-# # harvest_time: occasion of code-3 event, NA if none
-# harvest_time <- apply(y, 1, function(yi) {
-#   hit <- which(yi == 3)
-#   if (length(hit) == 0) NA_integer_ else hit[1]
-# })
-# 
-# h <- numeric(ncol(y) - 1)
-# for (t in 1:(ncol(y) - 1)) {
-#   # at risk entering interval t -> t+1:
-#   # released at or before t, and not yet harvested or exited before t
-#   already_removed <- !is.na(harvest_time) & harvest_time <= t
-#   not_yet_released <- first == 0 | first > t
-#   at_risk <- sum(!already_removed & !not_yet_released)
-#   
-#   harvested_in_t <- sum(!is.na(harvest_time) & harvest_time == t + 1)
-#   h[t] <- if (at_risk > 0) harvested_in_t / at_risk else 0
-# }
-
-stan_data <- list(
-  nind = length(unique(det_dat$fish)),
-  y = y,
-  n_occasions = ncol(y),
-  n_yr_proj = length(unique(det_dat$year_project_n)),
-  yr_proj = det_dat$year_project_n,
-  n_proj = length(unique(det_dat$project_n)),
-  proj = det_dat$project_n,
-  tag_date_z = det_dat$yday_z,
-  # net_use = det_dat$net_use_n,
-  # hook_gap_z = det_dat$hook_gap_z,
-  hook_gap_within = det_dat$hook_gap_within,
-  project_mean_hook_gap = det_dat$project_mean_hook_gap,
-  net_use_within = det_dat$net_use_within,
-  project_mean_net_use = det_dat$project_mean_net_use,
-  fl_z = det_dat$fl_z,
-  n_injury = length(unique(det_dat$hook_inj)),
-  hook_injury = det_dat$hook_inj + 1,
-  hndl_injury = det_dat$hndl_inj + 1,
-  alpha_injury = c(2, 3), # data informed asymmetric prior but only weakly informative
-  sg_terminal = det_dat$sg_terminal + 1
-)
-
-
-# set up dirs
-mod_name <- "v4.6"
-file_name <- "v4.6_25day"
-
-model_file <- here::here(
-  "stan", 
-  paste("msf-cjs-", mod_name, ".stan", sep = "")
-)
-
-fig_dir <- here::here("figs", paste0("cjs_", file_name))
-if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
-
-
-mod <- cmdstan_model(model_file)
-
-fit <- mod$sample(
-  data = stan_data,
-  chains = 6,
-  parallel_chains = 6,
-  iter_warmup = 750,
-  iter_sampling = 1500,
-  seed = 123
-)
 
 # save draws
-draws <- fit$draws(format = "draws_matrix")
-saveRDS(draws,
-        here::here("data", "model_fits",
-                   paste("draws_", file_name, ".rds", sep = "")))
+fit_list <- list(fit_15day, fit_25day)#, fit_50day)
+file_names <- paste("v4.6", c("15day", "25day"
+                              # , "50day"
+                              ), sep = "_") #v4.6_25day
+purrr::map2(
+  fit_list, file_names, 
+  function (x, y) {
+    draws <- x$draws(format = "draws_matrix")
+    saveRDS(draws,
+            here::here("data", "model_fits",
+                       paste("draws_", y, ".rds", sep = "")))
+  }
+)
 
 draws <- readRDS(here::here("data", "model_fits", 
                             paste("draws_", file_name, ".rds", sep = "")))
@@ -230,28 +230,14 @@ draws <- readRDS(here::here("data", "model_fits",
 
 
 # check n_eff/rhat
-summary_all <- fit$summary()
-# main_params <- c(
-#   "alpha_phi", "alpha_t_phi_z", "sigma_alpha_t_phi",
-#   "sigma_alpha_yr_proj_phi", "alpha_yr_proj_phi_z",
-#   "beta_date_phi", "beta_fl_phi", 
-#   "beta_hook_injury_phi", "beta_hndl_injury_phi", "delta",
-#   "alpha_p", "alpha_yr_proj_t_p",
-#   "alpha_psi", 
-#   "alpha_proj_t_psi_z", "sigma_alpha_proj_t_psi",
-#   "alpha_yr_proj_psi_z", "sigma_alpha_yr_proj_psi",
-#   "beta_date_psi", "beta_sg_terminal_psi",
-#   "beta_fl_hook", "beta_fl_hndl", "c_hook", "c_hndl",
-#   "beta_date_hook", "beta_date_hndl", "beta_date_fl"
-# )
-# 
+summary_all <- fit_25day$summary()
 # diags <- fit$summary(
 #   variables = main_params,
 #   c("rhat", "ess_bulk", "ess_tail")
 #   )
 summary_all %>% 
   filter(ess_bulk < 1000 | ess_tail < 1000 | rhat > 1.01)
-
+#alpha_p currently ahs 750 bulk, all others pass
 
 
 ## HELPER FUNCTIONS ------------------------------------------------------------

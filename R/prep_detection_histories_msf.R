@@ -53,9 +53,7 @@ dat <- readRDS(
       TRUE ~ stock_group
     )
   ) %>%
-  # remove 2025 releases for now (incomplete detections)
   filter(
-    # !(year == "2025" & project == "cr-psc"),
     !is.na(acoustic)
   )
 

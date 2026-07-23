@@ -568,12 +568,15 @@ cum_surv_calcs <- cbind(
   t(apply(plogis(phi_calcs), 1, cumprod))  # Cumulative product for each draw
 )
 
-interval_days <- if (ncol(y) == 8) {
+interval_days <- if (grepl("25day", file_name)) {
   # for 25 day matrix
   c(0, 1, 4, 5, 5, 5, 5)  
-} else if (ncol(9)) {
+} else if (grepl("50day", file_name)) {
   # for 50 day matrix
   c(0, 1, 4, 5, 10, 10, 10, 10)
+} else if (grepl("15day", file_name)) {
+  # for 15 day matrix
+  c(0, 1, 1, 1, 2, 5, 5)
 }
 days_elapsed <- cumsum(interval_days)     # Cumulative days: 0, 1, 6, 11, 16, 21, 26
 

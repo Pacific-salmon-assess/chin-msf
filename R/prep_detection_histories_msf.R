@@ -156,16 +156,26 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
     ),
     marine_harvest = case_when(
       receiver == "caught" & marine == "yes" ~ "yes",
-      # manually define one Beecher Bay tag plus suspicious DI and Bute tags as
-      # confirmed mortalities
+      TRUE ~ NA
+    ),
+    # manually define one Beecher Bay tag plus suspicious DI and Bute tags as
+    # confirmed mortalities and filter subsequent detections so survival not biased
+    # NOTE: these were originally treated as marine harvest and right censored
+    # which may lead to moderate biases
+    presumed_dead = case_when(
       vemco_code %in% c("62101_2024", "5111_2022", "46183_2021", "46174_2021",
                         "47269_2021", "47274_2021", "47270_2021") & 
         time_since_tag > 0.25 ~ "yes", 
       vemco_code == "46195_2021" & time_since_tag > 8 ~ "yes",
       vemco_code == "46244_2021" & time_since_tag > 24 ~ "yes",
-      TRUE ~ NA
+      TRUE ~ "no"
     )
-  ) 
+  ) %>% 
+  filter(
+    presumed_dead == "no"
+  )
+
+## TODO: CHECK IN MATRICES THAT presumed_dead coded appropriately (i.e. 0s)
 
 
 # mort_code <- det_dat1 %>% 
@@ -364,9 +374,9 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
       # structural absence (-1)
       if (det_mat[i, j - 1] %in% c(2, 3, -1)) {
         det_mat[i, j] <- -1
-      } else if (i == which(det_dat_wide$fish == "msf_01")) {
-        det_mat[i, j] <- -1
-      }
+      } #else if (i == which(det_dat_wide$fish == "msf_01")) {
+      #   det_mat[i, j] <- -1
+      # }
     }
   }
   

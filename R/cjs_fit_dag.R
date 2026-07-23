@@ -17,12 +17,11 @@ det_mat_list <- readRDS(
 
 
 ## import biological data
-det_dat_list <- purrr::map(
-  det_mat_list, 
+det_dat_list <- purrr::map(det_mat_list,
   function (x) {
     x %>% 
       filter(
-        !project %in% c("cr-jdf", "cr-psc")
+        !project %in% c("cr-jdf")
       ) %>%
       droplevels() %>% 
       mutate(
@@ -80,7 +79,8 @@ yp_key <- det_dat %>%
       project == "cr-di" ~ "Discovery\nIslands",
       project == "cr-bam" ~ "Barkley\nSound",
       project == "cr-bute" ~ "Bute\nInlet",
-      project == "msf" ~ "Eastern\nJuan de Fuca"
+      project == "msf" ~ "Eastern\nJuan de Fuca",
+      project == "cr-psc" ~ "Western\nJuan de Fuca"
     )
   )
 
@@ -93,7 +93,7 @@ det_colnames_list <- purrr::map(
     grep("^det_", x = ., value = TRUE) %>% 
     sub("^det_", "", x = .)
 )
-
+det_colnames <- det_colnames_list[[2]]
 
 det_dat_long <- det_dat %>% 
   pivot_longer(
@@ -145,13 +145,15 @@ ggplot(det_dat, aes(x = project, fill = as.factor(hndl_inj))) +
 
 ## MODEL FIT -------------------------------------------------------------------
 
-fit_foo <- function(det_dat, file_name = "25day", mod_name = "v4.6") {
-  y <- det_dat %>% 
+file_names <- paste("v4.6", c("15day", "25day", "50day"), sep = "_") #v4.6_25day
+
+fit_foo <- function(det_dat, mod_name = "v4.6") {
+  y <- det_dat %>%
     select(
       starts_with("det_")
-    ) %>% 
+    ) %>%
     as.matrix()
-  
+
   stan_data <- list(
     nind = length(unique(det_dat$fish)),
     y = y,
@@ -174,48 +176,31 @@ fit_foo <- function(det_dat, file_name = "25day", mod_name = "v4.6") {
     alpha_injury = c(2, 3), # data informed asymmetric prior but only weakly informative
     sg_terminal = det_dat$sg_terminal + 1
   )
-  
-  # set up dirs
-  file_name <- paste(mod_name, file_name, sep = "_")#"v4.6_25day"
-  
-  model_file <- here::here(
-    "stan", 
-    paste("msf-cjs-", mod_name, ".stan", sep = "")
-  )
-  
-  fig_dir <- here::here("figs", paste0("cjs_", file_name))
-  if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
-  
-  
+
+  model_file <- here::here("stan", "msf-cjs-v4.6.stan")
   mod <- cmdstan_model(model_file)
-  
+
   fit <- mod$sample(
     data = stan_data,
     chains = 6,
     parallel_chains = 6,
-    iter_warmup = 750,
+    iter_warmup = 500,
     iter_sampling = 1500,
     seed = 123
   )
-  
+
   return(fit)
 }
 
-fit_15day <- fit_foo(det_dat_list$det_mat_15, file_name = "15day", 
-                     mod_name = "v4.6")
-fit_25day <- fit_foo(det_dat_list$det_mat_25, file_name = "25day", 
-                     mod_name = "v4.6")
-fit_50day <- fit_foo(det_dat_list$det_mat_50, file_name = "50day", 
-                     mod_name = "v4.6")
+fit_15day <- fit_foo(det_dat_list$det_mat_15, mod_name = "v4.6")
+fit_25day <- fit_foo(det_dat_list$det_mat_25, mod_name = "v4.6")
+fit_50day <- fit_foo(det_dat_list$det_mat_50, mod_name = "v4.6")
 
 
 # save draws
-fit_list <- list(fit_15day, fit_25day)#, fit_50day)
-file_names <- paste("v4.6", c("15day", "25day"
-                              # , "50day"
-                              ), sep = "_") #v4.6_25day
+fit_list <- list(fit_15day, fit_25day, fit_50day)
 purrr::map2(
-  fit_list, file_names, 
+  fit_list[1:2], file_names[1:2],
   function (x, y) {
     draws <- x$draws(format = "draws_matrix")
     saveRDS(draws,
@@ -223,11 +208,6 @@ purrr::map2(
                        paste("draws_", y, ".rds", sep = "")))
   }
 )
-
-draws <- readRDS(here::here("data", "model_fits", 
-                            paste("draws_", file_name, ".rds", sep = "")))
-
-
 
 # check n_eff/rhat
 summary_all <- fit_25day$summary()
@@ -238,6 +218,20 @@ summary_all <- fit_25day$summary()
 summary_all %>% 
   filter(ess_bulk < 1000 | ess_tail < 1000 | rhat > 1.01)
 #alpha_p currently ahs 750 bulk, all others pass
+
+
+# focal model
+file_name <- file_names[2]
+draws <- readRDS(here::here("data", "model_fits", 
+                            paste("draws_", file_name, ".rds", sep = "")))
+
+
+n_yr_proj <- length(unique(det_dat$year_project_n))
+n_occ_minus_1 <- length(det_colnames) - 1
+
+fig_dir <- here::here("figs", paste0("cjs_", file_name))
+if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
+
 
 
 ## HELPER FUNCTIONS ------------------------------------------------------------
@@ -450,8 +444,6 @@ draws_p <- subset_draws(draws, variable = c("alpha_p", "alpha_yr_proj_t_p"))
 
 
 alpha_p_draws <- as.vector(draws_p[, "alpha_p"])
-n_yr_proj <- stan_data$n_yr_proj
-n_occ_minus_1 <- stan_data$n_occasions - 1
 
 # Create matrix to store results
 p_calcs <- array(NA, dim = c(nrow(draws_p), n_yr_proj, n_occ_minus_1))
@@ -512,7 +504,6 @@ dev.off()
 draws_phi <- subset_draws(draws, variable = c("alpha_phi", "alpha_t_phi"))
 
 alpha_phi_draws <- as.vector(draws_phi[, "alpha_phi"])
-n_occ_minus_1 <- stan_data$n_occasions - 1
 
 phi_calcs <- matrix(NA, nrow = nrow(draws_phi), ncol = n_occ_minus_1)
 for (t in 1:n_occ_minus_1) {
@@ -622,8 +613,6 @@ draws_phi_yp <- subset_draws(
 )
 
 
-n_yr_proj <- stan_data$n_yr_proj
-
 phi_calcs_yp <- matrix(NA, nrow = nrow(draws_phi_yp), ncol = n_yr_proj)
 for (i in 1:n_yr_proj) {
   col_name <- paste0("alpha_yr_proj_phi[", i, "]")
@@ -671,7 +660,7 @@ dev.off()
 # correlation with injury scores) 
 n_draws <- nrow(draws)
 new_fl_seq <- seq(-2.3, 2.4, length = 100)
-n_injury <- stan_data$n_injury
+n_injury <- length(unique(det_dat$hook_inj))
 
 alpha_phi_draws <- as.vector(draws[, "alpha_phi"])
 beta_fl_phi_draws <- as.vector(draws[, "beta_fl_phi"])
@@ -1072,7 +1061,7 @@ dev.off()
 
 
 ## net use
-beta_net_hndl_draws <- as.vector(draws[, "beta_net_hndl_within"])         # net_use effect on handling injury
+beta_net_hndl_draws <- as.vector(draws[, "beta_net_hndl_within"]) # net_use effect on handling injury
 
 phi_net <- matrix(NA, nrow = n_draws, ncol = 2)
 colnames(phi_net) <- c("No net", "Net used")
@@ -1429,8 +1418,7 @@ dev.off()
 alpha_psi_draws <- as.vector(draws[, "alpha_psi"])
 
 # Extract project-time random effects: alpha_proj_t_psi[proj, t]
-n_occ_minus_1 <- stan_data$n_occasions - 1
-n_proj <- stan_data$n_proj  # adjust to match your stan_data list name
+n_proj <- length(unique(det_dat$project_n))
 
 alpha_proj_t_psi_draws <- draws[, grepl("alpha_proj_t_psi\\[", colnames(draws))]
 
@@ -1537,8 +1525,6 @@ psi_day <- ggplot(psi_summary_day, aes(x = yday, y = median)) +
 
 
 ## project year random effects
-n_yr_proj <- stan_data$n_yr_proj
-
 psi_calcs_yp <- matrix(NA, nrow = nrow(draws), ncol = n_yr_proj)
 for (i in 1:n_yr_proj) {
   col_name <- paste0("alpha_yr_proj_psi[", i, "]")
@@ -1568,6 +1554,7 @@ psi_yp <- ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +
     x = "Year",
     y = "Logit Exit Probability Effect",
   ) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
   facet_wrap(~project, scales = "free_x") +
   ggsidekick::theme_sleek()
 
@@ -1711,7 +1698,6 @@ ord_logistic_probs <- function(mu, cuts) {
   diff(c(0, cum_p))
 }
 
-n_injury <- stan_data$n_injury
 injury_labels <- c("Negligible", "Minor", "Moderate")[seq_len(n_injury)] 
 new_fl_seq <- seq(-2.3, 2.4, length = 100)
 n_draws <- nrow(draws)
@@ -1725,7 +1711,6 @@ c_hook_draws <- as.matrix(draws[, paste0("c_hook[", seq_len(n_injury - 1), "]")]
 c_hndl_draws <- as.matrix(draws[, paste0("c_hndl[", seq_len(n_injury - 1), "]")])
 
 # Year-project random intercepts for injury submodels
-n_proj <- stan_data$n_proj
 alpha_proj_hook_draws <- as.matrix(
   draws[, paste0("alpha_proj_hook[", seq_len(n_proj), "]")]
 )
@@ -1865,7 +1850,7 @@ gap_probs_hook <- do.call(rbind, lapply(seq_len(n_injury), function(k) {
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), 
                "inj_hook_gap_probs.png"),
-    height = 4, width = 7.5, res = 250, units = "in")
+    height = 3.75, width = 7.5, res = 250, units = "in")
 ggplot(gap_probs_hook,
        aes(x = hook_gap, y = median, colour = injury_label, fill = injury_label)) +
   geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.15, colour = NA) +

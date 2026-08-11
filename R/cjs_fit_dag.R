@@ -2312,65 +2312,66 @@ hooksize_p90 <- unname(quantile(det_dat$hook_gap_within, 0.90))
 scenario_labels <- c("Reference", "FL", "Date", "Net", "Hook Size",
                      "Pessimistic")
 
-cum_surv_list <- purrr::map2(
-  list(draws_15day, draws_25day, draws_50day),
-  det_dat_list,
-  function (x, y) {
-    phi_ref <- interval_phi(
-      draws_in = x, det_dat_in = y,
-      fl = fl_mean, date_z = date_mean,
-      hook_eff = rep(0, n_draws), hndl_eff = rep(0, n_draws)
-    )
-    phi_fl <- interval_phi_implied(
-      draws_in = x, det_dat_in = y, fl = fl_p10
-    )
-    phi_date <- interval_phi_implied(
-      draws_in = x, det_dat_in = y, date_z = date_p10
-    )
-    phi_net <- interval_phi_implied(
-      draws_in = x, det_dat_in = y, net_val = 1
-    )
-    phi_hook <- interval_phi_implied(
-      draws_in = x, det_dat_in = y, hooksize_z = hooksize_p90
-    )
-    phi_pess <- interval_phi_implied(
-      draws_in = x, det_dat_in = y, 
-      fl = fl_p10, date_z = date_p10, net_val = 1, hooksize_z = hooksize_p90
-    )
-    
-    # output 1: summary of each scenario
-    cum_surv_scenarios <- bind_rows(
-      cum_surv_penultimate(phi_ref, scenario_labels[1], summarize = TRUE),
-      cum_surv_penultimate(phi_fl, scenario_labels[2], summarize = TRUE),
-      cum_surv_penultimate(phi_date, scenario_labels[3], summarize = TRUE),
-      cum_surv_penultimate(phi_net, scenario_labels[4], summarize = TRUE),
-      cum_surv_penultimate(phi_hook, scenario_labels[5], summarize = TRUE),
-      cum_surv_penultimate(phi_pess, scenario_labels[6], summarize = TRUE)
-    ) %>%
-      mutate(label = factor(label, levels = scenario_labels))
-    
-    # output 2 calculate difference relative to reference and save
-    cum_surv_diff <- bind_rows(
-      cum_surv_difference(phi_fl, phi_ref, label = scenario_labels[2]),
-      cum_surv_difference(phi_date, phi_ref, label = scenario_labels[3]),
-      cum_surv_difference(phi_net, phi_ref, label = scenario_labels[4]),
-      cum_surv_difference(phi_hook, phi_ref, label = scenario_labels[5]),
-      cum_surv_difference(phi_pess, phi_ref, label = scenario_labels[6])
-    ) %>%
-      mutate(label = factor(label, levels = scenario_labels))
-    
-    list(
-      scenario_summary = cum_surv_scenarios,
-      difference_summary = cum_surv_diff
-    )
-  }
-)
+# cum_surv_list <- purrr::map2(
+#   list(draws_15day, draws_25day, draws_50day),
+#   det_dat_list,
+#   function (x, y) {
+#     phi_ref <- interval_phi(
+#       draws_in = x, det_dat_in = y,
+#       fl = fl_mean, date_z = date_mean,
+#       hook_eff = rep(0, n_draws), hndl_eff = rep(0, n_draws)
+#     )
+#     phi_fl <- interval_phi_implied(
+#       draws_in = x, det_dat_in = y, fl = fl_p10
+#     )
+#     phi_date <- interval_phi_implied(
+#       draws_in = x, det_dat_in = y, date_z = date_p10
+#     )
+#     phi_net <- interval_phi_implied(
+#       draws_in = x, det_dat_in = y, net_val = 1
+#     )
+#     phi_hook <- interval_phi_implied(
+#       draws_in = x, det_dat_in = y, hooksize_z = hooksize_p90
+#     )
+#     phi_pess <- interval_phi_implied(
+#       draws_in = x, det_dat_in = y, 
+#       fl = fl_p10, date_z = date_p10, net_val = 1, hooksize_z = hooksize_p90
+#     )
+#     
+#     # output 1: summary of each scenario
+#     cum_surv_scenarios <- bind_rows(
+#       cum_surv_penultimate(phi_ref, scenario_labels[1], summarize = TRUE),
+#       cum_surv_penultimate(phi_fl, scenario_labels[2], summarize = TRUE),
+#       cum_surv_penultimate(phi_date, scenario_labels[3], summarize = TRUE),
+#       cum_surv_penultimate(phi_net, scenario_labels[4], summarize = TRUE),
+#       cum_surv_penultimate(phi_hook, scenario_labels[5], summarize = TRUE),
+#       cum_surv_penultimate(phi_pess, scenario_labels[6], summarize = TRUE)
+#     ) %>%
+#       mutate(label = factor(label, levels = scenario_labels))
+#     
+#     # output 2 calculate difference relative to reference and save
+#     cum_surv_diff <- bind_rows(
+#       cum_surv_difference(phi_fl, phi_ref, label = scenario_labels[2]),
+#       cum_surv_difference(phi_date, phi_ref, label = scenario_labels[3]),
+#       cum_surv_difference(phi_net, phi_ref, label = scenario_labels[4]),
+#       cum_surv_difference(phi_hook, phi_ref, label = scenario_labels[5]),
+#       cum_surv_difference(phi_pess, phi_ref, label = scenario_labels[6])
+#     ) %>%
+#       mutate(label = factor(label, levels = scenario_labels))
+#     
+#     list(
+#       scenario_summary = cum_surv_scenarios,
+#       difference_summary = cum_surv_diff
+#     )
+#   }
+# )
+# 
+# names(cum_surv_list) <- c("day15", "day25", "day50")
+# saveRDS(cum_surv_list, 
+#         here::here("data", "cumulative_surv_scenarios_sens.rds")
+#         )
 
-names(cum_surv_list) <- c("day15", "day25", "day50")
-saveRDS(cum_surv_list, 
-        here::here("data", "cumulative_surv_scenarios_sens.rds")
-        )
-
+cum_surv_list <- readRDS(here::here("data", "cumulative_surv_scenarios_sens.rds"))
 
 # read in reference data from above
 
@@ -2412,6 +2413,25 @@ cum_phi_scenarios <- ggplot(
 png(here::here("figs", "cjs_v4.6_sensitivity", "cum_phi_scenario.png"), 
     height = 4.5, width = 5.5, res = 300, units = "in")
 cum_phi_scenarios
+dev.off()
+
+
+cum_phi_reference <- ggplot(
+  cum_surv_all %>% filter(label == "Reference"),
+  aes(x = duration, y = median)
+) +
+  geom_pointrange(
+    aes(ymin = lower_90, ymax = upper_90),
+    linewidth = 0.9, size = 0.9
+  ) +
+  # scale_fill_manual(values = scenario_cols, guide = "none") +
+  labs(x = NULL, 
+       y = "Cumulative Survival Probability\n(to penultimate interval)") +
+  ggsidekick::theme_sleek() 
+
+png(here::here("figs", "cjs_v4.6_sensitivity", "cum_phi_reference.png"), 
+    height = 4, width = 4, res = 300, units = "in")
+cum_phi_reference
 dev.off()
 
 

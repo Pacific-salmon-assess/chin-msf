@@ -70,6 +70,7 @@ names(det_dat_list) <- names(det_mat_list)
 det_dat <- det_dat_list$det_mat_25
 
 
+# label keys
 yp_key <- det_dat %>% 
   select(year, project, project_n, year_project, yr_proj = year_project_n) %>% 
   arrange(year, project) %>% 
@@ -81,8 +82,10 @@ yp_key <- det_dat %>%
       project == "cr-bute" ~ "Bute\nInlet",
       project == "msf" ~ "Eastern\nJuan de Fuca",
       project == "cr-psc" ~ "Western\nJuan de Fuca"
-    )
+    ),
+    year_project_label = paste(project_label, year, sep = "\n")
   )
+
 
 
 # identify detection timestamp columns (variable based on input matrix) and
@@ -147,70 +150,73 @@ ggplot(det_dat, aes(x = project, fill = as.factor(hndl_inj))) +
 
 file_names <- paste("v4.6", c("15day", "25day", "50day"), sep = "_") #v4.6_25day
 
-# fit_foo <- function(det_dat, mod_name = "v4.6") {
-#   y <- det_dat %>%
-#     select(
-#       starts_with("det_")
-#     ) %>%
-#     as.matrix()
-# 
-#   stan_data <- list(
-#     nind = length(unique(det_dat$fish)),
-#     y = y,
-#     n_occasions = ncol(y),
-#     n_yr_proj = length(unique(det_dat$year_project_n)),
-#     yr_proj = det_dat$year_project_n,
-#     n_proj = length(unique(det_dat$project_n)),
-#     proj = det_dat$project_n,
-#     tag_date_z = det_dat$yday_z,
-#     hook_gap_within = det_dat$hook_gap_within,
-#     project_mean_hook_gap = det_dat$project_mean_hook_gap,
-#     net_use_within = det_dat$net_use_within,
-#     project_mean_net_use = det_dat$project_mean_net_use,
-#     fl_z = det_dat$fl_z,
-#     n_injury = length(unique(det_dat$hook_inj)),
-#     hook_injury = det_dat$hook_inj + 1,
-#     hndl_injury = det_dat$hndl_inj + 1,
-#     alpha_injury = c(2, 3), # data informed asymmetric prior but only weakly informative
-#     sg_terminal = det_dat$sg_terminal + 1
-#   )
-# 
-#   model_file <- here::here("stan", "msf-cjs-v4.6.stan")
-#   mod <- cmdstan_model(model_file)
-# 
-#   fit <- mod$sample(
-#     data = stan_data,
-#     chains = 6,
-#     parallel_chains = 6,
-#     iter_warmup = 500,
-#     iter_sampling = 1500,
-#     seed = 123
-#   )
-# 
-#   return(fit)
-# }
-# 
-# fit_15day <- fit_foo(det_dat_list$det_mat_15, mod_name = "v4.6")
-# fit_25day <- fit_foo(det_dat_list$det_mat_25, mod_name = "v4.6")
-# fit_50day <- fit_foo(det_dat_list$det_mat_50, mod_name = "v4.6")
+fit_foo <- function(det_dat, mod_name = "v4.6") {
+  y <- det_dat %>%
+    select(
+      starts_with("det_")
+    ) %>%
+    as.matrix()
 
+  stan_data <- list(
+    nind = length(unique(det_dat$fish)),
+    y = y,
+    n_occasions = ncol(y),
+    n_yr_proj = length(unique(det_dat$year_project_n)),
+    yr_proj = det_dat$year_project_n,
+    n_proj = length(unique(det_dat$project_n)),
+    proj = det_dat$project_n,
+    tag_date_z = det_dat$yday_z,
+    hook_gap_within = det_dat$hook_gap_within,
+    project_mean_hook_gap = det_dat$project_mean_hook_gap,
+    net_use_within = det_dat$net_use_within,
+    project_mean_net_use = det_dat$project_mean_net_use,
+    fl_z = det_dat$fl_z,
+    n_injury = length(unique(det_dat$hook_inj)),
+    hook_injury = det_dat$hook_inj + 1,
+    hndl_injury = det_dat$hndl_inj + 1,
+    alpha_injury = c(2, 3), # data informed asymmetric prior but only weakly informative
+    sg_terminal = det_dat$sg_terminal + 1
+  )
+
+  model_file <- here::here("stan", "msf-cjs-v4.6.stan")
+  mod <- cmdstan_model(model_file)
+
+  # TODO: bump up sampling for final run
+  fit <- mod$sample(
+    data = stan_data,
+    chains = 6,
+    parallel_chains = 6,
+    iter_warmup = 500,
+    iter_sampling = 1500,
+    seed = 123
+  )
+
+  return(fit)
+}
+
+fit_15day <- fit_foo(det_dat_list$det_mat_15, mod_name = "v4.6")
+fit_25day <- fit_foo(det_dat_list$det_mat_25, mod_name = "v4.6")
+fit_50day <- fit_foo(det_dat_list$det_mat_50, mod_name = "v4.6")
+
+draws <- fit_25day$draws(format = "draws_matrix")
 
 # save draws
-# fit_list <- list(fit_15day, fit_25day, fit_50day)
-# purrr::map2(
-#   fit_list[1:2], file_names[1:2],
-#   function (x, y) {
-#     draws <- x$draws(format = "draws_matrix")
-#     saveRDS(draws,
-#             here::here("data", "model_fits",
-#                        paste("draws_", y, ".rds", sep = "")))
-#   }
-# )
+fit_list <- list(fit_15day, fit_25day, fit_50day)
+purrr::map2(
+  fit_list[1:3], file_names[1:3],
+  function (x, y) {
+    draws <- x$draws(format = "draws_matrix")
+    saveRDS(draws,
+            here::here("data", "model_fits",
+                       paste("draws_", y, ".rds", sep = "")))
+  }
+)
 
 # check n_eff/rhat
 summary_all <- fit_25day$summary()
 summary_all %>% 
-  filter(ess_bulk < 1000 | ess_tail < 1000 | rhat > 1.01)
+  filter(ess_bulk < 1000 | ess_tail < 1000 | rhat > 1.01) %>% 
+  print(n = Inf)
 #alpha_p currently ahs 750 bulk, all others pass
 
 
@@ -226,6 +232,16 @@ n_occ_minus_1 <- length(det_colnames) - 1
 fig_dir <- here::here("figs", paste0("cjs_", file_name))
 if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
 
+
+occasion_key <- data.frame(
+ occasion_f = factor(c("1", "5", "10", "15", "20", "25", ">25"),
+                        levels = c("1", "5", "10", "15", "20", "25", ">25"))
+) %>% 
+  mutate(
+    occasion = ifelse(
+      occasion_f == ">25", "past_day25", paste("day", occasion_f, sep = "")
+    ) 
+  )
 
 
 ## HELPER FUNCTIONS ------------------------------------------------------------
@@ -432,7 +448,9 @@ ppc_outcomes <- yrep_long %>%
     hi = quantile(rate, 0.9),
     .groups = "drop"
   ) %>% 
-  filter(interval_n != 1) %>% 
+  filter(interval_n != 1)  %>% 
+  left_join(., yp_key %>% select(year, year_project, year_project_label),
+            by = "year_project") %>% 
   mutate(
     interval_f = factor(
       interval_n,
@@ -457,6 +475,8 @@ obs_outcomes <- det_dat_long %>%
     values_to = "rate"
   ) %>% 
   filter(interval_n != 1) %>% 
+  left_join(., yp_key %>% select(year, year_project, year_project_label),
+            by = "year_project") %>% 
   mutate(
     interval_f = factor(
       interval_n,
@@ -475,7 +495,7 @@ ppc_out <- ggplot(ppc_outcomes %>%
     color = "red",
     alpha = 0.6
   ) +
-  facet_grid(year_project ~ outcome_type, 
+  facet_grid(year_project_label ~ outcome_type, 
              labeller = labeller(outcome_type = c(
                "any_detection" = "Any Detection",
                "det_in_system" = "Detected in System",
@@ -540,7 +560,10 @@ ppc_outcomes_counts <- yrep_long %>%
     by = c("year_project", "interval_n")
   )  %>% 
   filter(!interval_n == "1") %>% 
+  left_join(., yp_key %>% select(year, year_project, project_label),
+            by = "year_project") %>% 
   mutate(
+    year_project_label = paste(project_label, year, sep = "\n"),
     interval_f = factor(
       interval_n,
       labels = c(det_colnames[-1])
@@ -550,7 +573,7 @@ ppc_outcomes_counts <- yrep_long %>%
 ppc_counts <- ggplot(data = ppc_outcomes_counts, aes(x = interval_f)) +
   geom_pointrange(aes(y = med_exits, ymin = lo, ymax = hi)) +
   geom_point(aes(y = n_exit_obs), color = "red") +
-  facet_wrap(~year_project) +
+  facet_wrap(~year_project_label) +
   labs(x = "Interval", y = "Number of Exits") +
   ggsidekick::theme_sleek() +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
@@ -589,7 +612,10 @@ p_summary <- expand.grid(
     lower_90 = NA,
     upper_90 = NA
   ) %>% 
-  left_join(., yp_key, by = "yr_proj")
+  left_join(., yp_key, by = "yr_proj") %>% 
+  mutate(
+    year_project_label = str_replace_all(year_project_label, "\n", " ")
+  )
 
 for (i in 1:nrow(p_summary)) {
   j <- p_summary$yr_proj[i]
@@ -607,14 +633,15 @@ p_summary$occasion <- factor(
 p_t <- ggplot(p_summary, aes(x = occasion, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point(aes(fill = project), shape = 21) +
-  facet_wrap(~year_project) +
+  facet_wrap(~year_project_label) +
   labs(
     x = "Detection Occasion",
     y = "Detection Probability",
   ) +
   scale_y_continuous(limits = c(0, 1)) +
   ggsidekick::theme_sleek() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "none")
 
 png(here::here("figs", 
                paste("cjs_", file_name, sep = ""), "p_t.png"), 
@@ -644,7 +671,7 @@ phi_summary <- expand.grid(
     lower_90 = NA,
     upper_90 = NA,
     par = ifelse(occasion == n_occ_minus_1 + 1, "beta", "phi")
-  ) 
+  )
 
 for (i in 1:nrow(phi_summary)) {
   t <- phi_summary$occasion[i] - 1  # Convert back to index
@@ -657,21 +684,22 @@ phi_summary$occasion <- factor(
   phi_summary$occasion,
   labels = c(det_colnames[-1])
 )
+phi_summary <- left_join(phi_summary, occasion_key, by = "occasion")
+
 
 fill_pal_par <- c("black", "white")
 names(fill_pal_par) <- c("phi", "beta")
 
-phi_t <- ggplot(phi_summary, aes(x = occasion, y = median, fill = par)) +
+phi_t <- ggplot(phi_summary, aes(x = occasion_f, y = median, fill = par)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point(shape = 21) +
   labs(
-    x = "Detection Occasion",
+    x = "Detection Occasion (Days Post-Release)",
     y = "Survival Probability",
   ) +
   scale_fill_manual(values = fill_pal_par) +
   ggsidekick::theme_sleek() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1),
-        legend.position = "none")
+  theme(legend.position = "none")
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), "phi_t.png"), 
     height = 4, width = 5, res = 250, units = "in")
@@ -723,7 +751,7 @@ cum_phi_t <- ggplot(cum_surv_summary, aes(x = day, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point(size = 3) +
   labs(
-    x = "Days Since Tagging",
+    x = "Days Post-Release",
     y = "Cumulative Survival Probability"
   ) +
   ggsidekick::theme_sleek()
@@ -1148,10 +1176,14 @@ dev.off()
 # Proportional contribution of injury levels (shared by hooking and handling)
 cum_delta_summary <- data.frame(
   injury_level = 1:n_injury,
+  injury_label = c("Negligible", "Moderate", "Severe"),
   median = NA,
   lower_90 = NA,
   upper_90 = NA
-)
+) %>% 
+  mutate(
+    injury_label = fct_reorder(injury_label, injury_level)
+  )
 
 for (inj in 1:n_injury) {
   if (inj == 1) {
@@ -1166,18 +1198,15 @@ for (inj in 1:n_injury) {
   }
 }
 
-phi_delta <- ggplot(cum_delta_summary, aes(x = injury_level, y = median)) +
-  geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
-  geom_line(linewidth = 1) +
+phi_delta <- ggplot(cum_delta_summary, 
+                    aes(x = injury_label, y = median)) +
+  geom_pointrange(aes(ymin = lower_90, ymax = upper_90), alpha = 0.3) +
   geom_point(size = 3) +
   labs(
     x = "Injury Level",
     y = "Cumulative Delta (Injury Severity Score)"
   ) +
-  ggsidekick::theme_sleek() +
-  scale_x_continuous(
-    breaks = c(1, 2, 3)
-  )
+  ggsidekick::theme_sleek()
 
 png(
   here::here(
@@ -1349,12 +1378,8 @@ phi_hooksize_plot
 dev.off()
 
 
-png(
-  here::here("figs", paste("cjs_", file_name, sep = ""),
-             "cond_preds_panel.png"),
-  height = 7.75, width = 5.5, res = 300, units = "in"
-)
-cowplot::plot_grid(
+
+p_grid_inj_surv <- cowplot::plot_grid(
   phi_fl_total + theme(legend.position = "none", axis.title.y = element_blank()), 
   phi_date_total_plot + theme(legend.position = "none", axis.title.y = element_blank()),
   phi_hook_injury + theme(axis.title.y = element_blank()),
@@ -1363,6 +1388,16 @@ cowplot::plot_grid(
   phi_net_plot + theme(axis.title.y = element_blank()), 
   nrow = 3
 )
+
+y_label <- ggdraw() + 
+  draw_label("Survival Rate Per Interval", size = 12, angle = 90)
+
+png(
+  here::here("figs", paste("cjs_", file_name, sep = ""),
+             "cond_preds_panel.png"),
+  height = 7.75, width = 5.5, res = 300, units = "in"
+)
+plot_grid(y_label, p_grid_inj_surv, ncol = 2, rel_widths = c(0.04, 1))
 dev.off()
 
 
@@ -1454,7 +1489,7 @@ cum_phi_scenarios <- ggplot(
   ) +
   scale_fill_manual(values = scenario_cols, guide = "none") +
   labs(x = NULL, 
-       y = "Cumulative Survival Probability\n(to penultimate interval)") +
+       y = "Cumulative Survival Probability\nto 25 Days Post-release") +
   ggsidekick::theme_sleek()
 
 png(
@@ -1500,23 +1535,26 @@ for (row in seq_len(nrow(psi_calcs))) {
   psi_calcs$upper_90[row] <- plogis(quantile(logit_psi, 0.95))
 }
 
-psi_calcs <- psi_calcs %>%
+psi_calcs2 <- psi_calcs %>%
   mutate(
     occasion = factor(t + 1, labels = det_colnames[-1])  # t+1: exit happens between t and t+1
   ) %>% 
-  left_join(., yp_key %>% select(project, project_n) %>% distinct(),
-            by = "project_n")
+  left_join(
+    ., 
+    yp_key %>% select(project, project_n, project_label) %>% distinct(),
+    by = "project_n"
+  ) %>% 
+  left_join(., occasion_key, by = "occasion")
 
-psi_t <- ggplot(psi_calcs, aes(x = occasion, y = median)) +
+psi_t <- ggplot(psi_calcs2, aes(x = occasion_f, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point() +
-  facet_wrap(~ project) +
+  facet_wrap(~ project_label) +
   labs(
-    x = "Detection Occasion",
+    x = "Detection Occasion (Days Post-Release)",
     y = "Exit Probability"
   ) +
-  ggsidekick::theme_sleek() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  ggsidekick::theme_sleek() 
 
 
 ## stock group effects
@@ -1610,7 +1648,7 @@ psi_yp <- ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +
     y = "Logit Exit Probability Effect",
   ) +
   geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
-  facet_wrap(~project, scales = "free_x") +
+  facet_wrap(~project_label, scales = "free_x") +
   ggsidekick::theme_sleek()
 
 
@@ -1753,7 +1791,7 @@ ord_logistic_probs <- function(mu, cuts) {
   diff(c(0, cum_p))
 }
 
-injury_labels <- c("Negligible", "Minor", "Moderate")[seq_len(n_injury)] 
+injury_labels <- c("Negligible", "Moderate", "Severe")[seq_len(n_injury)] 
 new_fl_seq <- seq(-2.3, 2.4, length = 100)
 n_draws <- nrow(draws)
 

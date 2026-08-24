@@ -33,8 +33,8 @@ dat <- readRDS(
     ),
     # define new injury score (discuss with KZ and SJ)
     hook_inj = case_when(
-      eye_wound > 1 | bleed == 3 ~ 2,
-      bleed == 2 | eye_wound == 1 ~ 1,
+      eye_wound > 1 | bleed == 3 | hook_wound == 3 ~ 2,
+      bleed == 2 | hook_wound == 2 | eye_wound == 1 ~ 1,
       TRUE ~ 0
     ),
     hndl_inj = case_when(
@@ -86,10 +86,10 @@ dets_dfo1 <- readRDS(here::here("data", "detections_all.RDS"))
 dets_dfo <- dets_dfo1 %>% 
   filter(
     # remove DFO detections not associated with MSF tagging work
-    vemco_code %in% dat$vemco_code,
+    vemco_code %in% dat$vemco_code#,
     # remove detections of individual detected over multiple weeks on Beecher
     # array; TRUNCATED VERSION ADDED BACK IN BELOW 
-    !(vemco_code == "62101_2024" & receiver != "release")
+    # !(vemco_code == "62101_2024" & receiver != "release")
   ) 
 
 # combine detections and add region classifiers to ID terminal locations
@@ -159,9 +159,9 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
       TRUE ~ NA
     ),
     # manually define one Beecher Bay tag plus suspicious DI and Bute tags as
-    # confirmed mortalities and filter subsequent detections so survival not biased
-    # NOTE: these were originally treated as marine harvest and right censored
-    # which may lead to moderate biases
+    # confirmed mortalities and filter subsequent detections 
+    # NOTE: thinning leads to slight biases in survival rates because true 
+    # state is not "known" in model, but best option given small sample size
     presumed_dead = case_when(
       vemco_code %in% c("62101_2024", "5111_2022", "46183_2021", "46174_2021",
                         "47269_2021", "47274_2021", "47270_2021") & 
@@ -170,12 +170,8 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
       vemco_code == "46244_2021" & time_since_tag > 24 ~ "yes",
       TRUE ~ "no"
     )
-  ) %>% 
-  filter(
-    presumed_dead == "no"
-  )
-
-## TODO: CHECK IN MATRICES THAT presumed_dead coded appropriately (i.e. 0s)
+  ) %>%
+  filter(presumed_dead == "no")
 
 
 # mort_code <- det_dat1 %>% 

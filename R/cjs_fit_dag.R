@@ -1457,10 +1457,10 @@ scenario_labels <- c("Reference", "FL", "Date", "Net", "Hook Size",
                      "Pessimistic")
 
 cum_surv_scenarios <- bind_rows(
-  cum_surv_penultimate(phi_ref,  scenario_labels[1]),
-  cum_surv_penultimate(phi_fl,   scenario_labels[2]),
+  cum_surv_penultimate(phi_ref, scenario_labels[1]),
+  cum_surv_penultimate(phi_fl, scenario_labels[2]),
   cum_surv_penultimate(phi_date, scenario_labels[3]),
-  cum_surv_penultimate(phi_net,  scenario_labels[4]),
+  cum_surv_penultimate(phi_net, scenario_labels[4]),
   cum_surv_penultimate(phi_hook, scenario_labels[5]),
   cum_surv_penultimate(phi_pess, scenario_labels[6])
 ) %>%
@@ -1500,6 +1500,20 @@ png(
 cum_phi_scenarios
 dev.off()
 
+
+# calc probability of being over current stock assessment
+cs_list <- list(
+  cum_surv_penultimate(phi_fl, summarize = FALSE), 
+  cum_surv_penultimate(phi_date, summarize = FALSE), 
+  cum_surv_penultimate(phi_net, summarize = FALSE), 
+  cum_surv_penultimate(phi_hook, summarize = FALSE), 
+  cum_surv_penultimate(phi_pess, summarize = FALSE)
+)
+
+purrr::map(
+  cs_list,
+  ~ length(which(.x > 0.87)) / length(.x)
+  )
 
 
 ## EXIT PROBABILITY ------------------------------------------------------------

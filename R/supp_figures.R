@@ -32,20 +32,20 @@ View(chin[is.na(chin$cu_prob), ])
 chin_clean <- chin %>%
   filter(!is.na(agg_prob))
 
-View(chin_clean[chin_clean$agg_prob < 75, c("agg_name", "agg_prob")]) 
-# n=10 fish with agg_probs sub 75
-
-chin_clean <- chin_clean %>%
-  filter(agg_prob >= 80)
-
-View(chin_clean[chin_clean$cu_prob < 70, c("cu_name", "cu_prob")]) 
-
-chin_clean <- chin_clean %>%
-  filter(cu_prob >= 70)
+# View(chin_clean[chin_clean$agg_prob < 75, c("agg_name", "agg_prob")]) 
+# # n=10 fish with agg_probs sub 75
+# 
+# chin_clean <- chin_clean %>%
+#   filter(agg_prob >= 80)
+# 
+# View(chin_clean[chin_clean$cu_prob < 70, c("cu_name", "cu_prob")]) 
+# 
+# chin_clean <- chin_clean %>%
+#   filter(cu_prob >= 70)
 
 #screen out cr-jdf
 
-chin_clean <- chin_clean %>%
+chin_clean <- chin%>%
   filter(project != "cr-jdf") %>%
   mutate(project = recode(project,
                           "cr-bute" = "Bute Inlet",
@@ -145,11 +145,128 @@ purrr::iwalk(plot_list, ~ggsave(
   bg = "white"
 ))
 
-#ADJUST to Agg level
+#ADJUST to Agg level -----------------------------------------------------------------
+
+library(dplyr)
+library(ggplot2)
+library(viridis)
+library(patchwork)
+
+table(chin_clean$agg_name, useNA = "always")
+chin_clean <- chin_clean %>% 
+  filter(!is.na(agg))
+
+View(chin_clean %>% 
+  filter(is.na(agg_name)))
+
+View(chin_clean)
+
+# ---- Step 1: compute proportions within each project, at the aggregate level ----
+agg_contributions_chin <- chin_clean %>%
+  filter(!is.na(agg_name), !is.na(agg_prob), !is.na(project)) %>%
+  mutate(agg_prob = agg_prob / 100) %>%
+  group_by(project, agg_name) %>%
+  summarise(total_prob = sum(agg_prob, na.rm = TRUE), .groups = "drop") %>%
+  group_by(project) %>%
+  mutate(proportion = total_prob / sum(total_prob)) %>%
+  ungroup()
+
+# # ---- Step 2: lump small contributions into "Other", per project ----
+# agg_contributions_chin2 <- agg_contributions_chin %>%
+#   mutate(agg_name = if_else(proportion < 0.00, "Other", agg_name)) %>%
+#   group_by(project, agg_name) %>%
+#   summarise(proportion = sum(proportion), .groups = "drop")
+
+# ---- Step 3: single source of truth for renaming -- CONFIRM before running ----
+agg_name_lookup <- c(
+  "Col"                                      = "Columbia",                                # confirm
+  "ECVI"                                     = "East Coast\nVancouver Island",
+  "Fraser"                                   = "Fraser River",
+  "Other"                                    = "Other",
+  "PugetSo"                                  = "Puget Sound",
+  "SOMN"                                     = "Southern Mainland",                        # confirm
+  "Southern Mainland-Southern Fjords_FA_0.x" = "Southern Mainland\nSouthern Fjords",
+  "WCVI"                                     = "West Coast Vancouver Island"
+)
+
+# apply the SAME lookup to both the data and the color names -- guarantees they match
+agg_contributions_chin2 <- agg_contributions_chin2 %>%
+  mutate(agg_name_full = unname(agg_name_lookup[agg_name]))
+
+all_aggs   <- sort(unique(agg_contributions_chin2$agg_name_full))
+agg_colors <- setNames(viridis(length(all_aggs), option = "D"), all_aggs)
+
+# safety check -- should return character(0) if everything matches
+setdiff(unique(agg_contributions_chin2$agg_name_full), names(agg_colors))
+
+# ---- Step 4: build one plot per project ----
+projects <- unique(agg_contributions_chin2$project)
+
+plot_list_agg <- lapply(projects, function(p) {
+  df <- agg_contributions_chin2 %>%
+    filter(project == p) %>%
+    mutate(
+      x_order  = reorder(agg_name_full, proportion),           # bars: only present categories, ordered by size
+      fill_var = factor(agg_name_full, levels = all_aggs)       # legend: ALL categories always defined
+    )
+  
+  n_bars <- n_distinct(df$agg_name_full)
+  bar_width <- if (n_bars == 1) 0.3 else 0.9
+  
+  ggplot(df, aes(x = fct_rev(x_order), y = proportion, fill = fill_var)) +
+    geom_bar(stat = "identity", width = bar_width) +
+    scale_fill_manual(
+      name = "Stock Aggregate",
+      values = agg_colors,
+      breaks = all_aggs,
+      drop = FALSE
+    ) +
+    scale_x_discrete(labels = function(x) stringr::str_wrap(x, width = 18)) +
+    labs(title = p, x = "Stock Aggregate", y = "Proportion of Contribution") +
+    theme_minimal(base_size = 14) +
+    theme(
+      axis.title.x      = element_text(margin = margin(t = 15)),
+      axis.text.x       = element_text(angle = 45, hjust = 1, size = 11),
+      panel.grid        = element_blank(),
+      axis.line         = element_line(color = "black"),
+      plot.background   = element_rect(fill = "white", color = NA),
+      plot.margin       = margin(t = 10, r = 20, b = 20, l = 60),
+      axis.ticks        = element_line(color = "black"),
+      axis.ticks.length = unit(3, "pt"),
+      legend.position    = "right"
+    ) +
+    scale_y_continuous(labels = scales::percent_format(), expand = c(0, 0))
+})
+
+names(plot_list_agg) <- projects
+
+windows(width = 10, height = 7)
+plot_list_agg[["Central JDF"]]
+plot_list_agg[["Discovery Islands"]]
+plot_list_agg[["Bute Inlet"]]
+plot_list_agg[["Barkley Sound"]]
+
+# ---- Step 5: combined figure with shared legend ----
+combined_plot_agg <- wrap_plots(plot_list_agg, ncol = 2) +
+  plot_layout(guides = "collect") &
+  theme(legend.position = "right")
+combined_plot_agg
+
+# ---- Step 6: save individual project plots ----
+purrr::iwalk(plot_list_agg, ~ggsave(
+  filename = here::here("figs", paste0("agg_bar_", gsub("[^A-Za-z0-9_-]", "_", .y), ".png")),
+  plot = .x,
+  dpi = 300,
+  width = 10,
+  height = 7,
+  units = "in",
+  bg = "white"
+))
+
 
 #_----------------------------------------------------------------------------------------
 #Fork length
-chin <- readRDS(here::here("data", "summary_figs", "msf_psl_clean.RDS"))
+chin <- readRDS(here::here("data", "msf_psl_clean.RDS"))
 
 chin <- chin %>%
   filter(project != "cr-jdf",
@@ -157,10 +274,17 @@ chin <- chin %>%
   mutate(project = recode(project,
                           "cr-bute" = "Bute Inlet",
                           "cr-bam"  = "Barkley Sound",
-                          "msf"     = "Central JDF",
+                          "msf"     = "Eastern JDF (DFO)",
                           "cr"      = "Discovery Islands",
-                          "cr-psc"  = "Eastern JDF"
-  ))
+                          "cr-psc"  = "Central JDF (UBC)"
+  )) %>%
+  mutate(project = factor(project, levels = c(
+    "Discovery Islands",
+    "Bute Inlet",
+    "Barkley Sound",
+    "Eastern JDF (DFO)",
+    "Central JDF (UBC)"
+  )))
 
 
 #nice theme
@@ -281,11 +405,11 @@ histo_facet_months <- ggplot(data = chin, aes(x = julian_date)) +
   )
 
 windows(height = 12, width = 12)
-fl_histo_facet_months
+histo_facet_months
 
 ggsave(
   filename = here::here("figs", "summary_figs", "chin_tagging_date.png"),
-  plot = fl_histo_facet_months,
+  plot = histo_facet_months,
   dpi = 300,
   width = 12,
   height = 12,
@@ -448,6 +572,15 @@ net_use_summary <- chin %>%
   mutate(proportion = n / sum(n)) %>%
   ungroup()
 
+net_use_summary <- net_use_summary %>%
+  mutate(project = factor(project, levels = c(
+    "Discovery Islands",
+    "Bute Inlet",
+    "Barkley Sound", 
+    "Eastern JDF (DFO)",
+    "Central JDF (UBC)"      
+  )))
+
 net_use_plot <- ggplot(net_use_summary, aes(x = project, y = proportion, fill = net_use)) +
   geom_col(position = "dodge") +
   scale_fill_manual(name = "Net Use", values = c("yes" = "#B2182B", "no" = "grey70")) +
@@ -485,3 +618,90 @@ ggsave(
   height = 6,
   units = "in"
 )
+
+chin %>%
+  count(project)
+
+#__________________________________________________________________________________________________
+#summary Stats for GSI by cohort using CF code
+
+det_mat_list <- readRDS(
+  here::here(
+    "data", "detections_matrix_list.rds"
+  )
+)
+
+
+## import biological data
+det_dat_list <- purrr::map(det_mat_list,
+                           function (x) {
+                             x %>% 
+                               filter(
+                                 !project %in% c("cr-jdf")
+                               ) %>%
+                               droplevels() %>% 
+                               mutate(
+                                 project = ifelse(project == "cr", "cr-di", project) %>% 
+                                   as.factor(),
+                                 year_project = paste(year, project, sep = "_") %>% 
+                                   as.factor(),
+                                 net_use_n = as.numeric(as.factor(net_use)) - 1,
+                                 hook_gap_z = scale(hook_gap) %>% 
+                                   as.numeric(),
+                                 yday_z = scale(yday) %>%
+                                   as.numeric(),
+                                 fl_z = scale(fl) %>% 
+                                   as.numeric(),
+                                 project_n = as.numeric(project),
+                                 year_project_n = as.numeric(year_project),
+                                 fish_n = row_number(),
+                                 # define individuals with high probability of observing terminal detection
+                                 # (i.e. exit) based on stock, year and project
+                                 sg_terminal = case_when(
+                                   project == "cr-bam" & stock_group == "WCVI" ~ 1,
+                                   stock_group %in% c("Fraser", "S_Puget") ~ 1,
+                                   project == "msf" & stock_group %in% c("Col") ~ 1,
+                                   TRUE ~ 0
+                                 )
+                               ) %>% 
+                               # add within project hook gap and net use for mundlak decomp
+                               group_by(
+                                 project
+                               ) %>% 
+                               mutate(
+                                 project_mean_hook_gap = mean(hook_gap_z),
+                                 project_mean_net_use = mean(net_use_n)
+                               ) %>% 
+                               ungroup() %>% 
+                               mutate(
+                                 hook_gap_within = hook_gap_z - project_mean_hook_gap,
+                                 net_use_within = net_use_n - project_mean_net_use
+                               ) 
+                           }
+)
+names(det_dat_list) <- names(det_mat_list)
+
+chin_bio <- det_dat_list[["det_mat_15"]]
+
+chin_bio <- chin_bio %>%
+  mutate(project = case_when(
+    project == "cr-bam"  ~ "Barkley Sound",
+    project == "cr-bute" ~ "Bute Inlet",
+    project == "cr-di"   ~ "Discovery Islands",
+    project == "cr-psc"  ~ "Juan de Fuca Strait (UBC)",
+    project == "msf"     ~ "Juan de Fuca Strait (DFO)",
+    TRUE ~ project   # keeps anything unmatched as-is, rather than turning it into NA
+  ))
+
+# stock_by_project <- chin_bio %>%
+#   filter(!is.na(project), !is.na(stock_group)) %>%
+#   count(project, stock_group) %>%
+#   pivot_wider(names_from = project, values_from = n, values_fill = 0)
+
+stock_by_project2 <- chin_bio %>%
+  filter(!is.na(project)) %>%
+  count(project, stock_group) %>%
+  pivot_wider(names_from = project, values_from = n, values_fill = 0)
+
+stock_by_project2
+

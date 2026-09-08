@@ -81,9 +81,19 @@ yp_key <- det_dat %>%
       project == "cr-bam" ~ "Barkley\nSound",
       project == "cr-bute" ~ "Bute\nInlet",
       project == "msf" ~ "Eastern\nJuan de Fuca",
-      project == "cr-psc" ~ "Western\nJuan de Fuca"
+      project == "cr-psc" ~ "Central\nJuan de Fuca"
     ),
     year_project_label = paste(project_label, year, sep = "\n")
+  ) %>% 
+  mutate(
+    project_label = factor(
+      project_label,
+      levels = c("Discovery\nIslands", "Barkley\nSound", "Bute\nInlet",
+                 "Eastern\nJuan de Fuca", "Central\nJuan de Fuca")),
+    year_project_label = fct_reorder(
+      as.factor(year_project_label),
+      as.numeric(project_label)
+    )
   )
 
 
@@ -614,7 +624,7 @@ p_summary <- expand.grid(
   ) %>% 
   left_join(., yp_key, by = "yr_proj") %>% 
   mutate(
-    year_project_label = str_replace_all(year_project_label, "\n", " ")
+    year_project_label2 = str_replace_all(year_project_label, "\n", " ")
   )
 
 for (i in 1:nrow(p_summary)) {
@@ -625,6 +635,7 @@ for (i in 1:nrow(p_summary)) {
   p_summary$lower_90[i] <- plogis(quantile(p_calcs[, j, t], 0.05))
   p_summary$upper_90[i] <- plogis(quantile(p_calcs[, j, t], 0.95))
 }
+
 p_summary$occasion <- factor(
   p_summary$occasion,
   labels = c(det_colnames[-1])
@@ -633,7 +644,11 @@ p_summary$occasion <- factor(
 p_t <- ggplot(p_summary, aes(x = occasion, y = median)) +
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
   geom_point(aes(fill = project), shape = 21) +
-  facet_wrap(~year_project_label) +
+  facet_wrap(
+    ~ fct_reorder(
+      as.factor(year_project_label2), as.numeric(year_project_label)
+      )
+    ) +
   labs(
     x = "Detection Occasion",
     y = "Detection Probability",
@@ -1808,6 +1823,7 @@ ord_logistic_probs <- function(mu, cuts) {
 injury_labels <- c("Negligible", "Moderate", "Severe")[seq_len(n_injury)] 
 new_fl_seq <- seq(-2.3, 2.4, length = 100)
 n_draws <- nrow(draws)
+n_injury <- length(unique(det_dat$hook_inj))
 
 
 beta_fl_hook_draws <- as.vector(draws[, "beta_fl_hook"])

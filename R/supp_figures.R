@@ -26,25 +26,6 @@ chin <- readRDS(here::here("data", "msf_psl_clean.RDS"))
 sum(is.na(chin$cu_prob))
 View(chin[is.na(chin$cu_prob), ])
 
-#handfull present accross projects, notably, still waiting on psc gsi
-#clean df of na's, agg <80 and cu <70. arbitrary, confirm thresholds w/cam
-
-chin_clean <- chin %>%
-  filter(!is.na(agg_prob))
-
-# View(chin_clean[chin_clean$agg_prob < 75, c("agg_name", "agg_prob")]) 
-# # n=10 fish with agg_probs sub 75
-# 
-# chin_clean <- chin_clean %>%
-#   filter(agg_prob >= 80)
-# 
-# View(chin_clean[chin_clean$cu_prob < 70, c("cu_name", "cu_prob")]) 
-# 
-# chin_clean <- chin_clean %>%
-#   filter(cu_prob >= 70)
-
-#screen out cr-jdf
-
 chin_clean <- chin%>%
   filter(project != "cr-jdf") %>%
   mutate(project = recode(project,
@@ -314,23 +295,6 @@ plt_theme <- theme_bw() + theme(
 
 theme_set(plt_theme) #after to set the theme for all your plots. 
 
-# #all years fl histogram
-# sox_fl_histo  <- ggplot(data=chin_clean, aes(x=fl)) + 
-#   geom_histogram(
-#     breaks=seq(50, 120, by = 2), 
-#     col="gray30", 
-#     fill="gray70", 
-#     alpha = .8
-#   ) + 
-#   labs(x="Fork Length (cm)", y="Chinook Count") +
-#   theme_classic(base_size = 20) +   # <--- key change
-#   theme(
-#     panel.border = element_rect(color = "black", fill = NA)
-#   )
-# 
-# windows(height = 6, width = 10)
-# chin_fl_histo
-
 fl_histo_facet <- ggplot(data = chin, aes(x = fl)) + 
   geom_histogram(
     breaks = seq(50, 120, by = 2), 
@@ -472,6 +436,8 @@ injury_summary <- chin %>%
   group_by(project, injury_type) %>%
   mutate(proportion = n / sum(n)) %>%
   ungroup()
+
+View(injury_summary)
 
 injury_plot <- ggplot(injury_summary, aes(x = project, y = proportion, fill = score)) +
   geom_col(position = "stack") +
@@ -688,15 +654,33 @@ chin_bio <- chin_bio %>%
     project == "cr-bam"  ~ "Barkley Sound",
     project == "cr-bute" ~ "Bute Inlet",
     project == "cr-di"   ~ "Discovery Islands",
-    project == "cr-psc"  ~ "Juan de Fuca Strait (UBC)",
-    project == "msf"     ~ "Juan de Fuca Strait (DFO)",
+    project == "cr-psc"  ~ "Central JDF (UBC)",
+    project == "msf"     ~ "Eastern JDF (DFO)",
     TRUE ~ project   # keeps anything unmatched as-is, rather than turning it into NA
   ))
 
-# stock_by_project <- chin_bio %>%
-#   filter(!is.na(project), !is.na(stock_group)) %>%
-#   count(project, stock_group) %>%
-#   pivot_wider(names_from = project, values_from = n, values_fill = 0)
+#check chin_bio and join psl gsi results
+View(chin_bio %>%
+       filter(project == "Central JDF (UBC)"))
+
+tag_dat <- readRDS(here::here("data", "msf_psl_clean.RDS"))
+
+tag_dat <- tag_dat %>%
+  filter(project == "cr-psc") %>%
+  rename(stock_group = agg_name) %>%
+  mutate(
+    stock_group = case_when(
+      stock_group == "PugetSo" & cu_name == "North Puget Sound" ~ "N_Puget",
+      stock_group == "PugetSo" & cu_name == "South Puget Sound" ~ "S_Puget",
+      TRUE ~ stock_group  # leave everything else unchanged
+    )
+  )
+
+
+chin_bio <- chin_bio %>%
+  left_join(tag_dat %>% select(fish, stock_group_new = stock_group), by = "fish") %>%
+  mutate(stock_group = coalesce(stock_group_new, stock_group)) %>%
+  select(-stock_group_new)
 
 stock_by_project2 <- chin_bio %>%
   filter(!is.na(project)) %>%
@@ -705,3 +689,67 @@ stock_by_project2 <- chin_bio %>%
 
 stock_by_project2
 
+tag_dat %>%
+  distinct(project, year) %>%
+  arrange(project, year)
+
+#-------------------summary stats---------------------
+
+library(dplyr)
+
+summary_table <- chin %>%
+  group_by(project) %>%
+  summarise(
+    n = n(),
+    
+    # tagging date -- converted to Month-Day format for readability, SD stays in days
+    date_min  = format(as.Date(min(julian_date, na.rm = TRUE), origin = "2023-12-31"), "%b %d"),
+    date_max  = format(as.Date(max(julian_date, na.rm = TRUE), origin = "2023-12-31"), "%b %d"),
+    date_mean = format(as.Date(mean(julian_date, na.rm = TRUE), origin = "2023-12-31"), "%b %d"),
+    date_sd_days = round(sd(julian_date, na.rm = TRUE), 1),
+    
+    # fork length
+    fl_min  = round(min(fl, na.rm = TRUE), 1),
+    fl_max  = round(max(fl, na.rm = TRUE), 1),
+    fl_mean = round(mean(fl, na.rm = TRUE), 1),
+    fl_sd   = round(sd(fl, na.rm = TRUE), 1),
+    
+    # hook gap
+    hookgap_n    = sum(!is.na(hook_gap)),
+    hookgap_min  = round(min(hook_gap, na.rm = TRUE), 1),
+    hookgap_max  = round(max(hook_gap, na.rm = TRUE), 1),
+    hookgap_mean = round(mean(hook_gap, na.rm = TRUE), 1),
+    hookgap_sd   = round(sd(hook_gap, na.rm = TRUE), 1),
+    
+    # net use
+    net_use_n       = sum(!is.na(net_use)),
+    net_use_pct_yes = round(100 * mean(net_use == "yes", na.rm = TRUE), 1),
+    
+    .groups = "drop"
+  )
+
+View(summary_table)
+
+
+
+
+library(stringr)
+
+projects <- chin_bio %>% filter(!is.na(project)) %>% distinct(project) %>% pull(project)
+
+col_order <- c("stock_group", unlist(lapply(projects, function(p) c(paste0("n_", p), paste0("prop_", p)))))
+
+stock_by_project3 <- stock_by_project3 %>%
+  select(all_of(col_order))
+
+View(stock_by_project3)
+
+
+#landing morts
+
+chin <- readRDS(here::here("data", "msf_psl_clean.RDS"))
+
+landing_morts <- chin %>%
+  filter(acoustic %in% c("46183", "47272", "1256", "1257", "11111", "22222", "33333"))
+
+View(landing_morts)

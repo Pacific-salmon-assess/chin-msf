@@ -496,8 +496,8 @@ shape_vals <- c(
   "Discovery Islands" = 24,
   "Bute Inlet"        = 23,
   "Barkley Sound"     = 22,
-  "Eastern JDF"       = 21,
-  "Western JDF"       = 25
+  "Central JDF (UBC)"       = 21,
+  "Eastern JDF (DFO)"       = 25
   
 )
 

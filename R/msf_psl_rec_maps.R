@@ -1,6 +1,20 @@
 #MSF/PSL manuscript - Receiver Locations Map
 #August 2026 - JF
 
+library(tidyverse)
+library(rmapshaper)
+library(mapdata)
+library(marmap)
+library(sf)
+library(here)
+library(sp)
+library(cowplot)
+library(ggspatial)   # north arrows and scale bars
+library(ggrepel)     # flexible label placement (not currently used below — drop if unneeded)
+library(ggtext)      # for markdown/rich text labels (not currently used below — drop if unneeded)
+library(dplyr)
+library(patchwork)
+library(lubridate)
 # ============================================================================
 # 1. SPATIAL BASE LAYERS
 # ============================================================================
@@ -156,6 +170,51 @@ rec %>%
   select(receiver_name, deploymentdatetime_timestamp, recoverydatetime_timestamp,
          deploy_year, recover_year, deploy_duration_days)
 
+#-------------------------------------------------------------------------------
+#pit column
+
+rec <- rec %>%
+  mutate(pit = if_else(grepl("pit", receiver_sn, ignore.case = TRUE), "yes", "no"))
+
+det_dat <- readRDS(here::here("data", "detections_all.RDS"))
+
+pit_arrays <- det_dat %>%
+  filter(year(date_time) >= 2024,
+         region == "columbia") %>%
+  distinct(station_name, .keep_all = TRUE) %>%
+  mutate(pit = "yes")
+
+
+library(dplyr)
+
+pit_arrays <- pit_arrays %>%
+  rename(station_latitude = latitude,
+         station_longitude = longitude) %>%
+  select(-vemco_code, -date_time, -depth, -temp) %>%
+  mutate(
+    receiver_name = receiver_sn,
+    project_name = NA_character_,
+    deploymentdatetime_timestamp = as.POSIXct("2019-01-01 00:00:01", tz = "UTC"),
+    recoverydatetime_timestamp   = as.POSIXct("2026-01-01 00:00:01", tz = "UTC"),
+    bottom_depth = NA_real_,
+    trim_sn = NA_character_,
+    mean_depth = NA_real_,
+    max_depth = NA_real_,
+    mean_slope = NA_real_,
+    max_slope = NA_real_,
+    mean_aspect = NA_real_,
+    shore_dist = NA_real_,
+    deploy_month  = lubridate::month(deploymentdatetime_timestamp),
+    deploy_year   = lubridate::year(deploymentdatetime_timestamp),
+    recover_month = lubridate::month(recoverydatetime_timestamp),
+    recover_year  = lubridate::year(recoverydatetime_timestamp),
+    deploy_duration_days = as.numeric(difftime(recoverydatetime_timestamp,
+                                               deploymentdatetime_timestamp,
+                                               units = "days"))
+  ) %>%
+  select(all_of(names(rec)))
+
+rec <- bind_rows(rec, pit_arrays)
 
 #___________________________build master Rec Plot - allyrs-----------------------
 
@@ -165,8 +224,13 @@ recs_pnw <- ggplot() +
   
   geom_point(
     data = rec,
-    aes(x = station_longitude, y = station_latitude),
-    fill = "red", shape = 21, color = "black", size = 1.6, stroke = 0.4, alpha = 0.4
+    aes(x = station_longitude, y = station_latitude, fill = pit),
+    shape = 21, color = "black", size = 1.6, stroke = 0.4, alpha = 0.4
+  ) +
+  scale_fill_manual(
+    values = c("no" = "red", "yes" = "blue"),
+    labels = c("no" = "Acoustic Receiver", "yes" = "PIT Array"),
+    name = "Receiver Type"
   ) +
   
   geom_text(data = pacific_label, aes(x, y, label = label), fontface = "italic", colour = "grey25", size = 7) +
@@ -175,11 +239,16 @@ recs_pnw <- ggplot() +
   geom_text(data = wa_label,      aes(x, y, label = label), fontface = "plain", colour = "grey25",size = 5) +
   theme_void() +
   theme(
-    panel.border     = element_rect(colour = "black", fill = NA, linewidth = 1.5),
-    panel.background = element_rect(fill = "#F4F7F9"),
-    plot.background  = element_rect(fill = "#F4F7F9"),
-    plot.margin      = margin(0, 0, 0, 0),
-    legend.position  = "right"
+    panel.border       = element_rect(colour = "black", fill = NA, linewidth = 1.5),
+    panel.background   = element_rect(fill = "#F4F7F9"),
+    plot.background    = element_rect(fill = "#F4F7F9"),
+    plot.margin        = margin(0, 0, 0, 0),
+    legend.position     = "inside",
+    legend.position.inside = c(0.05, 0.05),   # x, y as fraction of panel; (0,0) = bottom-left
+    legend.justification = c(0, 0),            # anchors the legend's own bottom-left corner to that point
+    legend.background  = element_rect(fill = "white", colour = "black", linewidth = 0.4),
+    legend.margin       = margin(4, 6, 4, 6),
+    legend.title        = element_text(face = "bold")
   ) +
   annotation_north_arrow(
     location = "tr", which_north = "true",
@@ -189,10 +258,9 @@ recs_pnw <- ggplot() +
   ) +
   annotation_scale(location = "bl", width_hint = 0.45, height = unit(0.35, "cm")) +
   coord_sf(
-    xlim = c(-128.8, -121.25), ylim = c(45.45, 51.1), 
+    xlim = c(-128.8, -121.22), ylim = c(45.45, 51.1), #c(-128.8, -121.25), ylim = c(45.45, 51.1), winner is 121.22
     expand = FALSE
   )
-
 windows(width = 8.5, height = 8.19)
 recs_pnw
 
@@ -208,11 +276,16 @@ ggsave(
 
 #----------------------------------------------------------------------------------
 
+#remove pit arrays from rec df for annual acoustic rec plotting
+
+rec2 <- rec %>%
+  filter(pit != "yes")
+
 #make long format df to break out rec by year for plotting 
 library(tidyr)
 library(dplyr)
 
-rec_expanded <- rec %>%
+rec_expanded <- rec2 %>%
   rowwise() %>%
   mutate(active_year = list(seq(deploy_year, recover_year))) %>%
   ungroup() %>%
@@ -294,6 +367,10 @@ walk2(
 #facet map
 library(ggplot2)
 
+#previously deleted subsetting code
+rec_2020_2025 <- rec_expanded %>%
+  filter(active_year %in% 2020:2025)
+
 # ---- Shared aspect calc (from earlier) --------------------------------
 x_range  <- -121.25 - (-128.8)
 y_range  <- 51.1 - 45.45
@@ -349,7 +426,7 @@ windows(width = FIG_WIDTH_3x2, height = FIG_HEIGHT_3x2)
 coverage_facets_3x2
 
 ggsave(
-  here::here("figs", "maps", "recs_20_25_3x2.png"),
+  here::here("figs", "maps", "recs_20_25_3x2_v2.png"),
   coverage_facets_3x2,
   width = FIG_WIDTH_3x2, height = FIG_HEIGHT_3x2, dpi = 300, bg = "white"
 )
@@ -357,5 +434,24 @@ ggsave(
 
 
 
+det_dat <- readRDS(here::here("data", "detections_all.RDS"))
+View(det_dat)
+unique(rec$receiver_sn)
 
 
+library(lubridate)
+
+pit_arrays <- det_dat %>%
+  filter(year(date_time) >= 2024)
+pit_arrays <- pit_arrays %>%
+  filter(region == "columbia")
+
+View(pit_arrays)
+
+unique(pit_arrays$region)
+
+rec_filtered <- rec %>%
+  filter(!grepl("vr", receiver_sn, ignore.case = TRUE))
+View(rec_filtered)
+
+View(rec %>% filter(pit == "yes"))

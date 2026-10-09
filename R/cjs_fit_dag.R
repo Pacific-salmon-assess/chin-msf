@@ -188,7 +188,9 @@ fit_foo <- function(det_dat, mod_name = "v4.6") {
     sg_terminal = det_dat$sg_terminal + 1
   )
 
-  model_file <- here::here("stan", "msf-cjs-v4.6.stan")
+  model_file <- here::here(
+    "stan", paste("msf-cjs-", mod_name, ".stan", sep = "")
+  )
   mod <- cmdstan_model(model_file)
 
   # TODO: bump up sampling for final run
@@ -205,7 +207,7 @@ fit_foo <- function(det_dat, mod_name = "v4.6") {
 }
 
 fit_15day <- fit_foo(det_dat_list$det_mat_15, mod_name = "v4.6")
-fit_25day <- fit_foo(det_dat_list$det_mat_25, mod_name = "v4.6")
+fit_25day <- fit_foo(det_dat_list$det_mat_25, mod_name = "v4.6b")
 fit_50day <- fit_foo(det_dat_list$det_mat_50, mod_name = "v4.6")
 
 draws <- fit_25day$draws(format = "draws_matrix")
@@ -835,8 +837,8 @@ n_injury <- length(unique(det_dat$hook_inj))
 
 alpha_phi_draws <- as.vector(draws[, "alpha_phi"])
 beta_fl_phi_draws <- as.vector(draws[, "beta_fl_phi"])
-beta_hook_inj_draws <- as.vector(draws[, "beta_hook_injury_phi"])
-beta_hndl_inj_draws <- as.vector(draws[, "beta_hndl_injury_phi"])
+beta_hook_inj_draws2 <- as.vector(draws2[, "beta_hook_injury_phi"])
+beta_hndl_inj_draws2 <- as.vector(draws2[, "beta_hndl_injury_phi"])
 delta_draws <- as.matrix(
   draws[, paste0("delta[", seq_len(n_injury - 1), "]")]
   )
@@ -1075,8 +1077,8 @@ dev.off()
 
 ## injury effects
 alpha_phi_draws <- as.vector(draws[, "alpha_phi"])
-beta_hook_injury_draws <- as.vector(draws[, "beta_hook_injury_phi"])
-beta_hndl_injury_draws <- as.vector(draws[, "beta_hndl_injury_phi"])
+beta_hook_injury_draws2 <- as.vector(draws2[, "beta_hook_injury_phi"])
+beta_hndl_injury_draws2 <- as.vector(draws2[, "beta_hndl_injury_phi"])
 delta_draws <- draws[, grepl("delta\\[", colnames(draws))]
 
 # Calculate cumulative injury effect for each injury level

@@ -42,6 +42,16 @@ dat <- readRDS(
       scale_loss == 2 | fin_sev == 2 | fin_num > 3 ~ 1,
       TRUE ~ 0
     ),
+    hndl_inj2 = case_when(
+      scale_loss == 3 ~ 2,
+      scale_loss == 2 ~ 1,
+      TRUE ~ 0
+    ),
+    hndl_inj3 = case_when(
+      fin_num > 5 | fin_sev == 3 ~ 2,
+      fin_sev == 2 | fin_num > 3 ~ 1,
+      TRUE ~ 0
+    ),
     acoustic_year = paste(acoustic, year, sep = "_"),
     stock_group = case_when(
       stock_group %in% c(
@@ -97,7 +107,8 @@ det_dat1 <- rbind(dets_dfo, dets_ubc) %>%
   left_join(
     ., 
     dat %>% 
-      select(vemco_code, fish, release_time, hook_gap, net_use, hndl_inj, 
+      select(vemco_code, fish, release_time, hook_gap, net_use, hndl_inj,
+             hndl_inj2, hndl_inj3,
              hook_inj, stock, stock_group, fl, year, project), 
     by = "vemco_code") %>% 
   mutate(
@@ -397,7 +408,7 @@ det_hist_foo <- function(break_seq = c(0, 1, 5, 10, 15, 20, 25, Inf)) {
         ., 
         dat %>% 
           select(fish, vemco_code, project, yday, year, fl, stock_group, 
-                 hook_gap, net_use, hook_inj, hndl_inj),
+                 hook_gap, net_use, hook_inj, hndl_inj, hndl_inj2, hndl_inj3),
         by = "fish"
       ) 
   } else {

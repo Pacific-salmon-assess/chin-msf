@@ -8,6 +8,7 @@ library(tidyverse)
 library(cmdstanr)
 library(posterior)
 library(cowplot)
+library(rethinking)
 
 
 det_mat_list <- readRDS(
@@ -394,8 +395,8 @@ cum_surv_penultimate <- function(phi_mat, label = NULL, summarize = TRUE) {
     data.frame(
       label = label,
       median = median(penultimate_draws),
-      lower_90 = quantile(penultimate_draws, probs = 0.05),
-      upper_90 = quantile(penultimate_draws, probs = 0.95)
+      lower_90 = HPDI(penultimate_draws, prob = 0.9)[1],
+      upper_90 = HPDI(penultimate_draws, prob = 0.9)[2]
     )
   } else if (summarize == FALSE) {
     penultimate_draws
@@ -411,8 +412,8 @@ cum_surv_difference <- function(phi_mat1, phi_mat2, label = NULL) {
   data.frame(
     label = label,
     median = median(cs_diff),
-    lower_90 = quantile(cs_diff, probs = 0.05),
-    upper_90 = quantile(cs_diff, probs = 0.95)
+    lower_90 = HPDI(cs_diff, prob = 0.9)[1],
+    upper_90 = HPDI(cs_diff, prob = 0.9)[2]
   )
 }
 
@@ -643,8 +644,8 @@ for (i in 1:nrow(p_summary)) {
   t <- p_summary$occasion[i] - 1  # Convert back to index
   
   p_summary$median[i] <- plogis(median(p_calcs[, j, t]))
-  p_summary$lower_90[i] <- plogis(quantile(p_calcs[, j, t], 0.05))
-  p_summary$upper_90[i] <- plogis(quantile(p_calcs[, j, t], 0.95))
+  p_summary$lower_90[i] <- plogis(HPDI(p_calcs[, j, t], prob = 0.9)[1])
+  p_summary$upper_90[i] <- plogis(HPDI(p_calcs[, j, t], prob = 0.9)[2])
 }
 
 p_summary$occasion <- factor(
@@ -703,8 +704,8 @@ for (i in 1:nrow(phi_summary)) {
   t <- phi_summary$occasion[i] - 1  # Convert back to index
   
   phi_summary$median[i] <- plogis(median(phi_calcs[, t]))
-  phi_summary$lower_90[i] <- plogis(quantile(phi_calcs[, t], 0.05))
-  phi_summary$upper_90[i] <- plogis(quantile(phi_calcs[, t], 0.95))
+  phi_summary$lower_90[i] <- plogis(HPDI(phi_calcs[, t], prob = 0.9)[1])
+  phi_summary$upper_90[i] <- plogis(HPDI(phi_calcs[, t], prob = 0.9)[2])
 }
 phi_summary$occasion <- factor(
   phi_summary$occasion,
@@ -763,8 +764,8 @@ days_elapsed <- cumsum(interval_days)     # Cumulative days: 0, 1, 6, 11, 16, 21
 cum_surv_summary <- data.frame(
   occasion = 1:(n_occ_minus_1 + 1),
   median = apply(cum_surv_calcs, 2, median),
-  lower_90 = apply(cum_surv_calcs, 2, quantile, probs = 0.05),
-  upper_90 = apply(cum_surv_calcs, 2, quantile, probs = 0.95)
+  lower_90 = apply(cum_surv_calcs, 2, function (x) HPDI(x, prob = 0.9)[1]),
+  upper_90 = apply(cum_surv_calcs, 2, function (x) HPDI(x, prob = 0.9)[2])
 ) %>% 
   filter(
     !occasion == "8"
@@ -799,8 +800,8 @@ phi_calcs_yp <- matrix(NA, nrow = nrow(draws_phi_yp), ncol = n_yr_proj)
 for (i in 1:n_yr_proj) {
   col_name <- paste0("alpha_yr_proj_phi[", i, "]")
   logit_phi <- draws_phi_yp[, col_name]
-  phi_calcs_yp[, i] <- logit_phi#plogis(logit_phi)
-  # phi_calcs_yp[, i] <- draws_phi_yp[, col_name]
+  phi_calcs_yp[, i] <- logit_phi
+
 }
 
 phi_summary_yp <- data.frame(
@@ -815,8 +816,8 @@ phi_summary_yp <- data.frame(
 
 for (i in 1:nrow(phi_summary_yp)) {
   phi_summary_yp$median[i] <- median(phi_calcs_yp[, i])
-  phi_summary_yp$lower_90[i] <- quantile(phi_calcs_yp[, i], 0.05)
-  phi_summary_yp$upper_90[i] <- quantile(phi_calcs_yp[, i], 0.95)
+  phi_summary_yp$lower_90[i] <- HPDI(phi_calcs_yp[, i], prob = 0.9)[1]
+  phi_summary_yp$upper_90[i] <- HPDI(phi_calcs_yp[, i], prob = 0.9)[2]
 }
 
 phi_yp_logit <- ggplot(phi_summary_yp, aes(x = as.factor(year), y = median)) +
@@ -850,8 +851,8 @@ surv_betas <- as.data.frame(
   group_by(par) %>% 
   summarize(
     median = median(est),
-    up = rethinking::HPDI(est, prob = 0.9)[2],
-    lo = rethinking::HPDI(est, prob = 0.9)[1]
+    up = HPDI(est, prob = 0.9)[2],
+    lo = HPDI(est, prob = 0.9)[1]
   ) %>% 
   mutate(
     model = "Survival Submodel",
@@ -873,8 +874,8 @@ injury_betas <- as.data.frame(
   group_by(par) %>% 
   summarize(
     median = median(est),
-    up = rethinking::HPDI(est, prob = 0.9)[2],
-    lo = rethinking::HPDI(est, prob = 0.9)[1]
+    up = HPDI(est, prob = 0.9)[2],
+    lo = HPDI(est, prob = 0.9)[1]
   ) %>% 
   mutate(
     model = "Injury Submodel",
@@ -910,12 +911,12 @@ betas_post <- ggplot(beta_post, aes(y = fct_rev(par_new), x = median, fill = mod
   theme(
     axis.title.y = element_blank()
   ) +
-  facet_wrap(~model, scales = "free")
+  facet_wrap(~model, scales = "free", ncol = 1)
 
 png(
   here::here("figs", paste("cjs_", file_name, sep = ""),
              "betas_posterior.png"),
-  height = 3.75, width = 7.5, res = 300, units = "in"
+  height = 7, width = 3.75, res = 300, units = "in"
 )
 betas_post
 dev.off()
@@ -1000,8 +1001,8 @@ summarise_matrix <- function(mat, fl_seq, effect_label) {
     fl_z = fl_seq,
     effect = effect_label,
     median = apply(mat, 2, median),
-    lower_90 = apply(mat, 2, quantile, probs = 0.05),
-    upper_90 = apply(mat, 2, quantile, probs = 0.95)
+    lower_90 = apply(mat, 2, function(x) HPDI(x, prob = 0.9)[1]),
+    upper_90 = apply(mat, 2, function(x) HPDI(x, prob = 0.9)[2])
   ) |>
     mutate(fl = (fl_z * sd(det_dat$fl)) + mean(det_dat$fl))
 }
@@ -1052,7 +1053,7 @@ phi_fl_total_plot <- ggplot(
               alpha = 0.15, colour = NA) +
   geom_line(linewidth = 0.9) +
   labs(x = "Fork Length", y = "Survival Probability") +
-  lims(y = c(0.925, 0.995)) +
+  lims(y = c(0.925, 1)) +
   scale_x_continuous(
     expand = c(0, 0),
     breaks = c(55, 80, 110)
@@ -1126,8 +1127,8 @@ summarise_matrix_date <- function(mat, date_seq, effect_label) {
     date_z = date_seq,
     effect = effect_label,
     median = apply(mat, 2, median),
-    lower_90 = apply(mat, 2, quantile, probs = 0.05),
-    upper_90 = apply(mat, 2, quantile, probs = 0.95)
+    lower_90 = apply(mat, 2, function(x) HPDI(x, prob = 0.9)[1]),
+    upper_90 = apply(mat, 2, function(x) HPDI(x, prob = 0.9)[2])
   ) |>
     mutate(yday = (date_z * sd(det_dat$yday)) + mean(det_dat$yday))
 }
@@ -1189,7 +1190,7 @@ phi_date_total_plot <- ggplot(
               alpha = 0.15, colour = NA) +
   geom_line(linewidth = 0.9) +
   labs(x = "Tagging Date", y = "Survival Probability") +
-  lims(y = c(0.925, 0.995)) +
+  lims(y = c(0.925, 1)) +
   scale_x_continuous(
     breaks = c(104, 171, 231),
     labels = format(as.Date(c(104, 171, 231), origin = "2023-01-01"),
@@ -1286,14 +1287,19 @@ phi_summary_injury <- data.frame(
 
 for (i in 1:n_injury) {
   phi_summary_injury$hook_median[i] <- plogis(median(phi_calcs_hook_injury[, i]))
-  phi_summary_injury$hook_lower_90[i] <- plogis(quantile(phi_calcs_hook_injury[, i], 0.05))
-  phi_summary_injury$hook_upper_90[i] <- plogis(quantile(phi_calcs_hook_injury[, i], 0.95))
+  phi_summary_injury$hook_lower_90[i] <- plogis(
+    HPDI(phi_calcs_hook_injury[, i], prob = 0.9)[1]
+    )
+  phi_summary_injury$hook_upper_90[i] <- plogis(
+    HPDI(phi_calcs_hook_injury[, i], prob = 0.9)[2]
+  )
   phi_summary_injury$hndl_median[i] <- plogis(median(phi_calcs_hndl_injury[, i]))
-  phi_summary_injury$hndl_lower_90[i] <- plogis(quantile(phi_calcs_hndl_injury[, i], 0.05))
-  phi_summary_injury$hndl_upper_90[i] <- plogis(quantile(phi_calcs_hndl_injury[, i], 0.95))
-  phi_summary_injury$total_median[i] <- plogis(median(phi_calcs_injury[, i]))
-  phi_summary_injury$total_lower_90[i] <- plogis(quantile(phi_calcs_injury[, i], 0.05))
-  phi_summary_injury$total_upper_90[i] <- plogis(quantile(phi_calcs_injury[, i], 0.95))
+  phi_summary_injury$hndl_lower_90[i] <- plogis(
+    HPDI(phi_calcs_hndl_injury[, i], prob = 0.9)[1]
+  )
+  phi_summary_injury$hndl_upper_90[i] <- plogis(
+    HPDI(phi_calcs_hndl_injury[, i], prob = 0.9)[2]
+  )
 }
 
 phi_summary_inj_long <- phi_summary_injury %>% 
@@ -1312,6 +1318,7 @@ phi_hook_injury <- ggplot(phi_summary_inj_long %>% filter(source == "hook"),
     aes(ymin = lower_90, ymax = upper_90),
     shape = 21, fill = "#2166AC", linewidth = 0.9, size = 0.8
   ) +
+  ylim(c(0.9, 1)) +
   labs(
     x = "Hook Injury Severity",
     y = "Survival Probability"
@@ -1324,6 +1331,7 @@ phi_handle_injury <- ggplot(phi_summary_inj_long %>% filter(source == "hndl"),
     aes(ymin = lower_90, ymax = upper_90),
     shape = 21, fill = "#2166AC", linewidth = 0.9, size = 0.8
   ) +
+  ylim(c(0.9, 1)) +
   labs(
     x = "Handling Injury Severity",
     y = "Survival Probability"
@@ -1351,8 +1359,8 @@ for (inj in 1:n_injury) {
   } else {
     cum_delta <- rowSums(as.matrix(delta_draws[, 1:(inj - 1), drop = FALSE]))
     cum_delta_summary$median[inj] <- median(cum_delta)
-    cum_delta_summary$lower_90[inj] <- quantile(cum_delta, 0.05)
-    cum_delta_summary$upper_90[inj] <- quantile(cum_delta, 0.95)
+    cum_delta_summary$lower_90[inj] <- HPDI(cum_delta, prob = 0.9)[1]
+    cum_delta_summary$upper_90[inj] <- HPDI(cum_delta, prob = 0.9)[2]
   }
 }
 
@@ -1404,8 +1412,8 @@ for (d in seq_len(n_draws)) {
 phi_net_summary <- data.frame(
   net_use = factor(c("No net", "Net used"), levels = c("No net", "Net used")),
   median   = apply(phi_net, 2, median),
-  lower_90 = apply(phi_net, 2, quantile, probs = 0.05),
-  upper_90 = apply(phi_net, 2, quantile, probs = 0.95)
+  lower_90 = apply(phi_net, 2, function(x) HPDI(x, prob = 0.9)[1]),
+  upper_90 = apply(phi_net, 2, function(x) HPDI(x, prob = 0.9)[2])
 )
 
 phi_net_plot <- ggplot(
@@ -1416,6 +1424,7 @@ phi_net_plot <- ggplot(
     aes(ymin = lower_90, ymax = upper_90),
     shape = 21, fill = "#A50026", linewidth = 0.9, size = 0.8
   ) +
+  ylim(c(0.9, 1)) +
   labs(x = "Landing Net", y = "Survival Probability") +
   ggsidekick::theme_sleek()
 
@@ -1476,8 +1485,8 @@ summarise_hooksize_slice <- function(mat_slice, hooksize_seq, fl_label) {
     hooksize_z = hooksize_seq,
     fl_level = fl_label,
     median = apply(mat_slice, 2, median),
-    lower_90 = apply(mat_slice, 2, quantile, probs = 0.05),
-    upper_90 = apply(mat_slice, 2, quantile, probs = 0.95)
+    lower_90 = apply(mat_slice, 2, function(x) HPDI(x, prob = 0.9)[1]),
+    upper_90 = apply(mat_slice, 2, function(x) HPDI(x, prob = 0.9)[2])
   ) |>
     mutate(
       hook_gap = (hooksize_z * sd(det_dat$hook_gap)) + mean(det_dat$hook_gap)
@@ -1504,6 +1513,7 @@ phi_hooksize_plot <- ggplot(
     aes(linewidth = fl_level == "Mean FL"),
     colour = "#A50026"
   ) +
+  ylim(c(0.9, 1)) +
   scale_linewidth_manual(values = c(`TRUE` = 0.9, `FALSE` = 0.5), guide = "none") +
   labs(x = "Hook Gap (mm)", y = "Survival Probability") +
   ggsidekick::theme_sleek() +
@@ -1535,40 +1545,40 @@ dev.off()
 
 
 ## Evaluate joint posterior of injury effects to identify potential confounds
-n_injury <- length(unique(det_dat$hook_inj))
-delta_names <- paste0("delta[", seq_len(n_injury - 1), "]")
-vars <- c("beta_hook_injury_phi", "beta_hndl_injury_phi",
-          delta_names, "beta_fl_phi", "beta_date_phi")
-
-inj_mat <- as_draws_matrix(draws)[, vars]
-inj_df  <- as.data.frame(inj_mat, check.names = FALSE)
-
-# hook vs handling injury effect (joint posterior)
-ggplot(inj_df, aes(beta_hook_injury_phi, beta_hndl_injury_phi)) +
-  geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
-  geom_vline(xintercept = 0, linetype = 2, colour = "grey50") +
-  geom_point(alpha = 0.12, size = 0.6) +
-  geom_density_2d(colour = "#A50026", linewidth = 0.4) +
-  labs(x = "Hook injury effect on phi (logit)",
-       y = "Handling injury effect on phi (logit)") +
-  ggsidekick::theme_sleek()
-
-# handling effect vs the shared injury shape (delta)
-ggplot(inj_df, aes(.data[["delta[2]"]], beta_hndl_injury_phi)) +
-  geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
-  geom_point(alpha = 0.12, size = 0.6) +
-  labs(x = "delta[1] (share of effect on first step)",
-       y = "Handling injury effect on phi (logit)") +
-  ggsidekick::theme_sleek()
-
-# full correlation matrix
-bayesplot::mcmc_pairs(
-  inj_mat,
-  off_diag_args = list(size = 0.4, alpha = 0.1)
-)
-
-
-round(cor(inj_df), 2)
+# n_injury <- length(unique(det_dat$hook_inj))
+# delta_names <- paste0("delta[", seq_len(n_injury - 1), "]")
+# vars <- c("beta_hook_injury_phi", "beta_hndl_injury_phi",
+#           delta_names, "beta_fl_phi", "beta_date_phi")
+# 
+# inj_mat <- as_draws_matrix(draws)[, vars]
+# inj_df  <- as.data.frame(inj_mat, check.names = FALSE)
+# 
+# # hook vs handling injury effect (joint posterior)
+# ggplot(inj_df, aes(beta_hook_injury_phi, beta_hndl_injury_phi)) +
+#   geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
+#   geom_vline(xintercept = 0, linetype = 2, colour = "grey50") +
+#   geom_point(alpha = 0.12, size = 0.6) +
+#   geom_density_2d(colour = "#A50026", linewidth = 0.4) +
+#   labs(x = "Hook injury effect on phi (logit)",
+#        y = "Handling injury effect on phi (logit)") +
+#   ggsidekick::theme_sleek()
+# 
+# # handling effect vs the shared injury shape (delta)
+# ggplot(inj_df, aes(.data[["delta[2]"]], beta_hndl_injury_phi)) +
+#   geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
+#   geom_point(alpha = 0.12, size = 0.6) +
+#   labs(x = "delta[1] (share of effect on first step)",
+#        y = "Handling injury effect on phi (logit)") +
+#   ggsidekick::theme_sleek()
+# 
+# # full correlation matrix
+# bayesplot::mcmc_pairs(
+#   inj_mat,
+#   off_diag_args = list(size = 0.4, alpha = 0.1)
+# )
+# 
+# 
+# round(cor(inj_df), 2)
 
 
 ## Cumulative survival across scenarios
@@ -1646,11 +1656,6 @@ cum_surv_scenarios <- bind_rows(
   cum_surv_penultimate(phi_pess, scenario_labels[7])
 ) %>%
   mutate(label = factor(label, levels = scenario_labels))
-
-saveRDS(cum_surv_scenarios,
-        here::here("data", "cumulative_surv_scenarios_ref.rds"))
-
-cum_surv_scenarios <- readRDS(here::here("data", "cumulative_surv_scenarios_ref.rds"))
 
 
 cum_phi_scenarios <- ggplot(
@@ -1768,8 +1773,8 @@ for (row in seq_len(nrow(psi_calcs))) {
   logit_psi <- alpha_psi_draws + alpha_proj_t_psi_draws[, col_name]
   
   psi_calcs$median[row]   <- plogis(median(logit_psi))
-  psi_calcs$lower_90[row] <- plogis(quantile(logit_psi, 0.05))
-  psi_calcs$upper_90[row] <- plogis(quantile(logit_psi, 0.95))
+  psi_calcs$lower_90[row] <- plogis(HPDI(logit_psi, prob = 0.9)[1])
+  psi_calcs$upper_90[row] <- plogis(HPDI(logit_psi, prob = 0.9)[2])
 }
 
 psi_calcs2 <- psi_calcs %>%
@@ -1840,8 +1845,8 @@ psi_summary_day <- data.frame(
 
 for (i in 1:nrow(psi_summary_day)) {
   psi_summary_day$median[i] <- plogis(median(psi_calcs_day[, i]))
-  psi_summary_day$lower_90[i] <- plogis(quantile(psi_calcs_day[, i], 0.05))
-  psi_summary_day$upper_90[i] <- plogis(quantile(psi_calcs_day[, i], 0.95))
+  psi_summary_day$lower_90[i] <- plogis(HPDI(psi_calcs_day[, i], prob = 0.9)[1])
+  psi_summary_day$upper_90[i] <- plogis(HPDI(psi_calcs_day[, i], prob = 0.9)[2])
 }
 
 psi_day <- ggplot(psi_summary_day, aes(x = yday, y = median)) +
@@ -1873,8 +1878,8 @@ psi_summary_yp <- data.frame(
 
 for (i in 1:nrow(psi_summary_yp)) {
   psi_summary_yp$median[i] <- median(psi_calcs_yp[, i])
-  psi_summary_yp$lower_90[i] <- quantile(psi_calcs_yp[, i], 0.05)
-  psi_summary_yp$upper_90[i] <- quantile(psi_calcs_yp[, i], 0.95)
+  psi_summary_yp$lower_90[i] <- HPDI(psi_calcs_yp[, i], prob = 0.9)[1]
+  psi_summary_yp$upper_90[i] <- HPDI(psi_calcs_yp[, i], prob = 0.9)[2]
 }
 
 psi_yp <- ggplot(psi_summary_yp, aes(x = as.factor(year), y = median)) +
@@ -2049,29 +2054,6 @@ alpha_proj_hndl_draws <- as.matrix(
   draws[, paste0("alpha_proj_hndl[", seq_len(n_proj), "]")]
 )
 
-beta_summary <- data.frame(
-  parameter = c("beta_fl_hook", "beta_fl_hndl"),
-  source = c("hook", "hndl"),
-  median = c(median(beta_fl_hook_draws), median(beta_fl_hndl_draws)),
-  lower_90 = c(quantile(beta_fl_hook_draws, 0.05), quantile(beta_fl_hndl_draws, 0.05)),
-  upper_90 = c(quantile(beta_fl_hook_draws, 0.95), quantile(beta_fl_hndl_draws, 0.95))
-)
-
-phi_beta_inj <- ggplot(beta_summary, aes(x = source, y = median)) +
-  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
-  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
-  labs(
-    x = "Injury Type",
-    y = expression(beta[fl])
-  ) +
-  ggsidekick::theme_sleek()
-
-png(here::here("figs", paste("cjs_", file_name, sep = ""), "inj_beta_fl.png"),
-    height = 4, width = 4, res = 250, units = "in")
-phi_beta_inj
-dev.off()
-
-
 # Marginalised over cutpoint uncertainty; averaged over year-project intercepts
 build_fl_probs <- function(beta_draws, cuts_draws, fl_seq) {
   # Returns long data frame: fl_z × category → median + 90% CI
@@ -2089,8 +2071,8 @@ build_fl_probs <- function(beta_draws, cuts_draws, fl_seq) {
       fl_z = fl_seq,
       category = k,
       median = apply(prob_calcs[, , k], 2, median),
-      lower_90 = apply(prob_calcs[, , k], 2, quantile, probs = 0.05),
-      upper_90 = apply(prob_calcs[, , k], 2, quantile, probs = 0.95)
+      lower_90 = apply(prob_calcs[, , k], 2, function(x) HPDI(x, prob = 0.9)[1]),
+      upper_90 = apply(prob_calcs[, , k], 2, function(x) HPDI(x, prob = 0.9)[2])
     )
   }))
 }
@@ -2103,9 +2085,11 @@ fl_probs_hndl <- build_fl_probs(beta_fl_hndl_draws, c_hndl_draws, new_fl_seq) |>
   mutate(fl = (fl_z * sd(det_dat$fl)) + mean(det_dat$fl),
          injury_label = factor(category, labels = injury_labels))
 
-inj_fl_probs_hook <- ggplot(fl_probs_hook,
-                       aes(x = fl, y = median,
-                           colour = injury_label, fill = injury_label)) +
+inj_fl_probs_hook <- ggplot(
+  fl_probs_hook,
+  aes(x = fl, y = median,
+      colour = injury_label, fill = injury_label)
+) +
   geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.2, colour = NA) +
   geom_line(linewidth = 0.9) +
   scale_y_continuous(limits = c(0, 1), labels = scales::percent_format(1)) +
@@ -2122,14 +2106,6 @@ inj_fl_probs_hook <- ggplot(fl_probs_hook,
     expand = c(0, 0)
   ) +
   theme(legend.position = "top")
-
-png(
-  here::here("figs", paste("cjs_", file_name, sep = ""), "inj_fl_probs_hook.png"),
-  height = 4, width = 4.5, res = 250, units = "in"
-  )
-inj_fl_probs_hook
-dev.off()
-
 
 
 # visualize effect of hook gap and hook gap:fl interaction on hooking injuries
@@ -2163,21 +2139,35 @@ for (f in seq_along(fl_z_levels)) {
   }
 }
 
-gap_probs_hook <- do.call(rbind, lapply(seq_len(n_injury), function(k) {
-  do.call(rbind, lapply(seq_along(fl_z_levels), function(f) {
-    data.frame(
-      hook_gap_z = new_gap_seq,
-      category = k,
-      fl_level = fl_labels[f],
-      median = apply(prob_calcs_gap[, , f, k], 2, median),
-      lower_90 = apply(prob_calcs_gap[, , f, k], 2, quantile, probs = 0.05),
-      upper_90 = apply(prob_calcs_gap[, , f, k], 2, quantile, probs = 0.95)
-    )
-  }))
-})) |>
-  mutate(hook_gap = (hook_gap_z * sd(det_dat$hook_gap)) + mean(det_dat$hook_gap),
-         injury_label = factor(category, labels = injury_labels),
-         fl_level = factor(fl_level, levels = fl_labels))
+gap_probs_hook <- do.call(
+  rbind, 
+  lapply(
+    seq_len(n_injury), function(k) {
+      do.call(
+        rbind, 
+        lapply(seq_along(fl_z_levels), function(f) {
+          data.frame(
+            hook_gap_z = new_gap_seq,
+            category = k,
+            fl_level = fl_labels[f],
+            median = apply(prob_calcs_gap[, , f, k], 2, median),
+            lower_90 = apply(
+              prob_calcs_gap[, , f, k], 2, function (x) HPDI(x, prob = 0.9)[1]
+              ),
+            upper_90 = apply(
+              prob_calcs_gap[, , f, k], 2, function (x) HPDI(x, prob = 0.9)[2]
+              )
+          )
+        })
+      )
+    }
+  )
+) |>
+  mutate(
+    hook_gap = (hook_gap_z * sd(det_dat$hook_gap)) + mean(det_dat$hook_gap),
+    injury_label = factor(category, labels = injury_labels),
+    fl_level = factor(fl_level, levels = fl_labels)
+  )
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), 
                "inj_hook_gap_probs.png"),
@@ -2219,106 +2209,90 @@ hook_gap_median <- ggplot(
 
 
 # as above but with date
-new_day_seq <- seq(-1.96, 1.76, length = 100)
+# new_day_seq <- seq(min(det_dat$yday_z), max(det_dat$yday_z), length = 50)
+# 
+# beta_date_hook_draws <- as.vector(draws[, "beta_date_hook"])
+# beta_date_hndl_draws <- as.vector(draws[, "beta_date_hndl"])
+# 
+# # Marginalised over cutpoint uncertainty; averaged over year-project intercepts
+# build_yday_probs <- function(beta_draws, cuts_draws, yday_seq) {
+#   # Returns long data frame: yday_z × category → median + 90% CI
+#   prob_calcs <- array(NA, dim = c(n_draws, length(yday_seq), n_injury))
+#   
+#   for (i in seq_along(yday_seq)) {
+#     mu <- beta_draws * yday_seq[i]   # n_draws-length vector
+#     for (d in seq_len(n_draws)) {
+#       prob_calcs[d, i, ] <- ord_logistic_probs(mu[d], cuts_draws[d, ])
+#     }
+#   }
+#   
+#   do.call(
+#     rbind, 
+#     lapply(seq_len(n_injury), function(k) {
+#       data.frame(
+#         yday_z = yday_seq,
+#         category  = k,
+#         median = apply(prob_calcs[, , k], 2, median),
+#         lower_90  = apply(
+#           prob_calcs[, , k], 2, function (x) HPDI(x, prob = 0.9)[1]
+#           ),
+#         upper_90  = apply(
+#           prob_calcs[, , k], 2, function (x) HPDI(x, prob = 0.9)[2]
+#           )
+#       )
+#     })
+#   )
+# }
+# 
+# yday_probs_hook <- build_yday_probs(
+#   beta_date_hook_draws, c_hook_draws, new_day_seq
+#   ) |>
+#   mutate(
+#     source = "hook",
+#     yday = (yday_z * sd(det_dat$yday)) + mean(det_dat$yday),
+#     injury_label = factor(category, labels = injury_labels)
+#   )
+# 
+# yday_probs_hndl <- build_yday_probs(
+#   beta_date_hndl_draws, c_hndl_draws, new_day_seq
+#   ) |>
+#   mutate(
+#     source = "hndl",
+#     yday = (yday_z * sd(det_dat$yday)) + mean(det_dat$yday),
+#     injury_label = factor(category, labels = injury_labels)
+#   )
+# 
+# yday_probs_all <- bind_rows(yday_probs_hook, yday_probs_hndl)
+# 
+# inj_yday_probs <- ggplot(
+#   yday_probs_all,
+#   aes(x = yday, y = median, colour = injury_label, fill = injury_label)
+# ) +
+#   geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.2, colour = NA) +
+#   geom_line(linewidth = 0.9) +
+#   scale_y_continuous(limits = c(0, 1), labels = scales::percent_format(1)) +
+#   labs(
+#     x = "Tagging Date",
+#     y = "P(injury = k)",
+#     colour = "Injury category",
+#     fill = "Injury category"
+#   ) +
+#   facet_wrap(~source,
+#              labeller = labeller(
+#                source = c(hook = "Hooking Injury Severity",
+#                           hndl = "Handling Injury Severity"))
+#              ) +
+#   scale_x_continuous(
+#     expand = c(0, 0),
+#     breaks = c(120, 151, 181, 212, 243),
+#     labels = format(as.Date(c(120, 151, 181, 212, 243), origin = "2023-01-01"),
+#                     "%b %d")
+#   ) +
+#   scale_fill_viridis_d() +
+#   scale_colour_viridis_d() +
+#   ggsidekick::theme_sleek() +
+#   theme(legend.position = "top")
 
-beta_date_hook_draws <- as.vector(draws[, "beta_date_hook"])
-beta_date_hndl_draws <- as.vector(draws[, "beta_date_hndl"])
-
-beta_date_summary <- data.frame(
-  parameter = c("beta_date_hook", "beta_date_hndl"),
-  source = c("hook", "hndl"),
-  median = c(median(beta_date_hook_draws), median(beta_date_hndl_draws)),
-  lower_90 = c(quantile(beta_date_hook_draws, 0.05), quantile(beta_date_hndl_draws, 0.05)),
-  upper_90 = c(quantile(beta_date_hook_draws, 0.95), quantile(beta_date_hndl_draws, 0.95))
-)
-
-phi_beta_date_inj <- ggplot(beta_date_summary, aes(x = source, y = median)) +
-  geom_pointrange(aes(ymin = lower_90, ymax = upper_90)) +
-  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
-  labs(
-    x = "Injury Type",
-    y = expression(beta[date])
-  ) +
-  ggsidekick::theme_sleek()
-
-png(here::here("figs", paste("cjs_", file_name, sep = ""), "inj_beta_date.png"),
-    height = 4, width = 4, res = 250, units = "in")
-phi_beta_date_inj
-dev.off()
-
-
-
-# Marginalised over cutpoint uncertainty; averaged over year-project intercepts
-build_yday_probs <- function(beta_draws, cuts_draws, yday_seq) {
-  # Returns long data frame: yday_z × category → median + 90% CI
-  prob_calcs <- array(NA, dim = c(n_draws, length(yday_seq), n_injury))
-  
-  for (i in seq_along(yday_seq)) {
-    mu <- beta_draws * yday_seq[i]   # n_draws-length vector
-    for (d in seq_len(n_draws)) {
-      prob_calcs[d, i, ] <- ord_logistic_probs(mu[d], cuts_draws[d, ])
-    }
-  }
-  
-  do.call(rbind, lapply(seq_len(n_injury), function(k) {
-    data.frame(
-      yday_z = yday_seq,
-      category  = k,
-      median = apply(prob_calcs[, , k], 2, median),
-      lower_90  = apply(prob_calcs[, , k], 2, quantile, probs = 0.05),
-      upper_90  = apply(prob_calcs[, , k], 2, quantile, probs = 0.95)
-    )
-  }))
-}
-
-yday_probs_hook <- build_yday_probs(
-  beta_date_hook_draws, c_hook_draws, new_day_seq
-  ) |>
-  mutate(source = "hook",
-         yday = (yday_z * sd(det_dat$yday)) + mean(det_dat$yday),
-         injury_label = factor(category, labels = injury_labels))
-
-yday_probs_hndl <- build_yday_probs(
-  beta_date_hndl_draws, c_hndl_draws, new_day_seq
-  ) |>
-  mutate(source = "hndl",
-         yday = (yday_z * sd(det_dat$yday)) + mean(det_dat$yday),
-         injury_label = factor(category, labels = injury_labels))
-
-yday_probs_all <- bind_rows(yday_probs_hook, yday_probs_hndl)
-
-inj_yday_probs <- ggplot(yday_probs_all,
-                       aes(x = yday, y = median,
-                           colour = injury_label, fill = injury_label)) +
-  geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.2, colour = NA) +
-  geom_line(linewidth = 0.9) +
-  scale_y_continuous(limits = c(0, 1), labels = scales::percent_format(1)) +
-  labs(
-    x = "Tagging Date",
-    y = "P(injury = k)",
-    colour = "Injury category",
-    fill = "Injury category"
-  ) +
-  facet_wrap(~source,
-             labeller = labeller(
-               source = c(hook = "Hooking Injury Severity",
-                          hndl = "Handling Injury Severity"))
-             ) +
-  scale_x_continuous(
-    expand = c(0, 0),
-    breaks = c(120, 151, 181, 212, 243),
-    labels = format(as.Date(c(120, 151, 181, 212, 243), origin = "2023-01-01"),
-                    "%b %d")
-  ) +
-  scale_fill_viridis_d() +
-  scale_colour_viridis_d() +
-  ggsidekick::theme_sleek() +
-  theme(legend.position = "top")
-
-png(here::here("figs", paste("cjs_", file_name, sep = ""), "inj_yday_probs.png"),
-    height = 4, width = 7.5, res = 250, units = "in")
-inj_yday_probs
-dev.off()
 
 
 ## net effect on handling injuries
@@ -2336,18 +2310,25 @@ for (g in seq_along(net_levels)) {
   }
 }
 
-net_probs_hndl <- do.call(rbind, lapply(seq_len(n_injury), function(k) {
-  data.frame(
-    net_level = net_labels,
-    category  = k,
-    median   = apply(prob_calcs_net[, , k], 2, median),
-    lower_90 = apply(prob_calcs_net[, , k], 2, quantile, probs = 0.05),
-    upper_90 = apply(prob_calcs_net[, , k], 2, quantile, probs = 0.95)
+net_probs_hndl <- do.call(
+  rbind, lapply(
+    seq_len(n_injury), function(k) {
+      data.frame(
+        net_level = net_labels,
+        category  = k,
+        median = apply(prob_calcs_net[, , k], 2, median),
+        lower_90 = apply(
+          prob_calcs_net[, , k], 2, function (x) HPDI(x, prob = 0.9)[1]
+          ),
+        upper_90 = apply(
+          prob_calcs_net[, , k], 2, function (x) HPDI(x, prob = 0.9)[2]
+          )
+      )
+    }
   )
-})) |>
-  mutate(net_level    = factor(net_level, levels = net_labels),
+) |>
+  mutate(net_level = factor(net_level, levels = net_labels),
          injury_label = factor(category, labels = injury_labels))
-
 
 
 net_hndl_inj <- ggplot(
@@ -2365,15 +2346,9 @@ net_hndl_inj <- ggplot(
   ggsidekick::theme_sleek() +
   theme(legend.position = "top")
 
-png(here::here("figs", paste("cjs_", file_name, sep = ""), 
-               "inj_net_probs.png"),
-    height = 4, width = 4.5, res = 250, units = "in")
-net_hndl_inj
-dev.off()
 
 
 # build composite for main text
-library(cowplot)
 p_grid <- plot_grid(
   inj_fl_probs_hook + 
     theme(legend.position = "none", axis.title.y = element_blank()),
@@ -2404,8 +2379,8 @@ build_yp_summary <- function(yp_draws, source_label) {
       project_n  = i,
       source = source_label,
       median = median(yp_draws[, i]),
-      lower_90 = quantile(yp_draws[, i], 0.05),
-      upper_90 = quantile(yp_draws[, i], 0.95)
+      lower_90 = HPDI(yp_draws[, i], prob = 0.9)[1],
+      upper_90 = HPDI(yp_draws[, i], prob = 0.9)[2]
     )
   }))
 }

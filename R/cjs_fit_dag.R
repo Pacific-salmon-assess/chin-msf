@@ -7,6 +7,7 @@
 library(tidyverse)
 library(cmdstanr)
 library(posterior)
+library(cowplot)
 
 
 det_mat_list <- readRDS(
@@ -295,7 +296,7 @@ interval_phi <- function(draws_in, det_dat_in,
 # General implied-injury function: jointly marginalises over
 # hook and handling injury given fl, date, net use, and hook gap.
 interval_phi_implied <- function(draws_in, det_dat_in,
-                                 fl = 0, date_z = 0, net_val = 0,
+                                 fl = NULL, date_z = 0, net_val = 0,
                                  hooksize_z = 0) {
   
   n_occ_minus_1 <- det_dat_in %>% 
@@ -306,11 +307,12 @@ interval_phi_implied <- function(draws_in, det_dat_in,
   
   beta_date_hook_draws <- as.vector(draws_in[, "beta_date_hook"])
   beta_date_hndl_draws <- as.vector(draws_in[, "beta_date_hndl"])
+  beta_date_fl_draws <- as.vector(draws_in[, "beta_date_fl"])
   beta_fl_hook_draws <- as.vector(draws_in[, "beta_fl_hook"])
   beta_fl_hndl_draws <- as.vector(draws_in[, "beta_fl_hndl"])
-  beta_hooksize_hook_draws <- as.vector(draws_in[, "beta_gap_hook_within"])    # hook gap main effect on hook injury
-  beta_fl_hooksize_hook_draws <- as.vector(draws_in[, "beta_int_hook"]) # FL x hook gap interaction
-  beta_net_hndl_draws <- as.vector(draws_in[, "beta_net_hndl_within"]) # net_use effect on handling injury
+  beta_hooksize_hook_draws <- as.vector(draws_in[, "beta_gap_hook_within"])
+  beta_fl_hooksize_hook_draws <- as.vector(draws_in[, "beta_int_hook"])
+  beta_net_hndl_draws <- as.vector(draws_in[, "beta_net_hndl_within"])
   c_hook_draws <- as.matrix(
     draws_in[, paste0("c_hook[", seq_len(n_injury - 1), "]")]
   )
@@ -326,6 +328,11 @@ interval_phi_implied <- function(draws_in, det_dat_in,
   beta_hook_inj_draws <- as.vector(draws_in[, "beta_hook_injury_phi"])
   beta_hndl_inj_draws <- as.vector(draws_in[, "beta_hndl_injury_phi"])
   
+  # FL per draw:
+  #  - fl = NULL: typical FL given date (date -> FL link on); equals 0 when date_z = 0
+  #  - fl numeric: FL set by intervention (date -> FL link cut)
+  fl_d <- if (is.null(fl)) beta_date_fl_draws * date_z else rep_len(fl, n_draws)
+  
   cum_delta_draws <- matrix(0, nrow = n_draws, ncol = n_injury)
   
   delta_draws <- as.matrix(
@@ -338,16 +345,18 @@ interval_phi_implied <- function(draws_in, det_dat_in,
   
   phi_mat <- matrix(0, nrow = n_draws, ncol = n_occ_minus_1)
   for (d in seq_len(n_draws)) {
+    fl_i <- fl_d[d]
+    
     p_hook <- ord_logistic_probs(
       beta_date_hook_draws[d] * date_z +
-        beta_fl_hook_draws[d] * fl +
+        beta_fl_hook_draws[d] * fl_i +
         beta_hooksize_hook_draws[d] * hooksize_z +
-        beta_fl_hooksize_hook_draws[d] * hooksize_z * fl,
+        beta_fl_hooksize_hook_draws[d] * hooksize_z * fl_i,
       c_hook_draws[d, ]
     )
     p_hndl <- ord_logistic_probs(
       beta_date_hndl_draws[d] * date_z +
-        beta_fl_hndl_draws[d] * fl +
+        beta_fl_hndl_draws[d] * fl_i +
         beta_net_hndl_draws[d] * net_val,
       c_hndl_draws[d, ]
     )
@@ -359,7 +368,7 @@ interval_phi_implied <- function(draws_in, det_dat_in,
             alpha_phi_draws[d] +
               alpha_t_phi_draws[d, t] +
               beta_date_phi_draws[d] * date_z +
-              beta_fl_phi_draws[d] * fl +
+              beta_fl_phi_draws[d] * fl_i +
               beta_hook_inj_draws[d] * cum_delta_draws[d, h] +
               beta_hndl_inj_draws[d] * cum_delta_draws[d, j]
           )
@@ -369,6 +378,7 @@ interval_phi_implied <- function(draws_in, det_dat_in,
   }
   phi_mat
 }
+
 
 # Collapse interval-wise phi to a single point + 90% interval
 # at the penultimate occasion (excludes final interval, where
@@ -831,7 +841,18 @@ dev.off()
 ## size effects (include both direct effect and total effect mediated by 
 # correlation with injury scores) 
 n_draws <- nrow(draws)
-new_fl_seq <- seq(min(det_dat$fl_z), max(det_dat$fl_z), length = 50)
+
+fl_p10 <- unname(
+  (quantile(det_dat$fl, 0.10) - mean(det_dat$fl)) / sd(det_dat$fl)
+)
+fl_p90 <- unname(
+  (quantile(det_dat$fl, 0.90) - mean(det_dat$fl)) / sd(det_dat$fl)
+)
+new_fl_seq <- sort(unique(c(
+  0, fl_p10, fl_p90,
+  seq(min(det_dat$fl_z), max(det_dat$fl_z), length = 50)
+)))
+i0 <- which(new_fl_seq == 0)
 n_injury <- length(unique(det_dat$hook_inj))
 
 alpha_phi_draws <- as.vector(draws[, "alpha_phi"])
@@ -882,9 +903,9 @@ for (d in seq_len(n_draws)) {
     
     fl_term <- beta_fl_phi_draws[d] * fl
     
-    phi_direct[d, i]   <- sum(w0 * plogis(base + fl_term))  # FL -> survival only
+    phi_direct[d, i] <- sum(w0 * plogis(base + fl_term))  # FL -> survival only
     phi_indirect[d, i] <- sum(w  * plogis(base))            # FL -> injury -> survival only
-    phi_total[d, i]    <- sum(w  * plogis(base + fl_term))  # both
+    phi_total[d, i] <- sum(w  * plogis(base + fl_term))  # both
   }
 }
 
@@ -902,11 +923,17 @@ summarise_matrix <- function(mat, fl_seq, effect_label) {
 
 phi_fl_effects <- bind_rows(
   summarise_matrix(phi_direct, new_fl_seq, "Direct"),
-  summarise_matrix(phi_indirect,  new_fl_seq, "Indirect"),
-  summarise_matrix(phi_total,  new_fl_seq, "Total"),
+  summarise_matrix(phi_indirect, new_fl_seq, "Indirect"),
+  summarise_matrix(phi_total, new_fl_seq, "Total"),
 )
 
-phi_fl_total <- ggplot(phi_fl_effects %>% filter(!effect == "Total"),
+phi_fl_contrasts <- bind_rows(
+  summarise_matrix(phi_direct - phi_direct[ , i0], new_fl_seq, "Direct"),
+  summarise_matrix(phi_indirect - phi_indirect[ , i0], new_fl_seq, "Indirect"),
+  summarise_matrix(phi_total - phi_total[ , i0], new_fl_seq, "Total"),
+)
+
+phi_fl_contrasts_plot <- ggplot(phi_fl_contrasts %>% filter(!effect == "Total"),
                        aes(x = fl, y = median,
                            colour = effect, fill = effect)) +
   geom_ribbon(aes(ymin = lower_90, ymax = upper_90),
@@ -924,48 +951,29 @@ phi_fl_total <- ggplot(phi_fl_effects %>% filter(!effect == "Total"),
     x = "Fork Length",
     y = "Survival Probability"
   ) +
+  lims(y = c(-0.045, 0.02)) +
   scale_x_continuous(
     expand = c(0, 0),
-    breaks = c(55, 75, 95)
-  ) +
-  ggsidekick::theme_sleek() +
-  theme(legend.position = "bottom")
-
-png(
-  here::here(
-    "figs", paste("cjs_", file_name, sep = ""), "phi_fl_total_vs_direct.png"
-    ),
-  height = 4, width = 5, res = 250, units = "in"
-)
-phi_fl_total
-dev.off()
-
-
-direct_fl_effect <- phi_direct[ , ncol(phi_direct)] - phi_direct[ , 1]
-total_fl_effect <- phi_total[ , ncol(phi_total)] - phi_total[ , 1]
-fl_hist_dat <- data.frame(
-  effect = c(
-    rep("Direct", times = nrow(phi_direct)),
-    rep("Total", times = nrow(phi_direct))
-    ),
-  est = c(direct_fl_effect, total_fl_effect),
-  var = "Fork Length"
-)
-
-fl_dens <- ggplot(fl_hist_dat, aes(x = est)) +
-  geom_density(aes(colour = effect, fill = effect), alpha = 0.4) + 
-  scale_colour_manual(values = c(Direct = "#2166AC", Total = "#A50026"),
-                      name = "Effect") +
-  scale_fill_manual(values   = c(Direct = "#2166AC", Total = "#A50026"),
-                    name = "Effect") +
-  geom_vline(aes(xintercept = 0)) +
-  labs(
-    x = "Maximum Fork Length Effect",
-    y = "Posterior Probability Density"
+    breaks = c(55, 80, 110)
   ) +
   ggsidekick::theme_sleek() +
   theme(legend.position = "none")
 
+phi_fl_total_plot <- ggplot(
+  phi_fl_effects %>% filter(effect == "Total"),
+  aes(x = fl, y = median)
+) +
+  geom_ribbon(aes(ymin = lower_90, ymax = upper_90),
+              alpha = 0.15, colour = NA) +
+  geom_line(linewidth = 0.9) +
+  labs(x = "Fork Length", y = "Survival Probability") +
+  lims(y = c(0.925, 0.995)) +
+  scale_x_continuous(
+    expand = c(0, 0),
+    breaks = c(55, 80, 110)
+  ) +
+  ggsidekick::theme_sleek() +
+  theme(legend.position = "none")
 
 
 ## date effects (direct, direct + injury, direct + injury + total_fl)
@@ -975,87 +983,60 @@ beta_date_hook_draws <- as.vector(draws[, "beta_date_hook"])
 beta_date_hndl_draws <- as.vector(draws[, "beta_date_hndl"])
 sigma_fl_draws <- as.vector(draws[, "sigma_fl"])
 
-new_date_seq <- seq(min(det_dat$yday_z), max(det_dat$yday_z), length = 50)
+combo <- expand.grid(h = seq_len(n_injury), j = seq_len(n_injury))  # h varies fastest
 
-phi_date_direct <- matrix(NA, nrow = n_draws, ncol = length(new_date_seq))
-phi_date_via_inj <- matrix(NA, nrow = n_draws, ncol = length(new_date_seq))
-phi_date_total <- matrix(NA, nrow = n_draws, ncol = length(new_date_seq))
+# grid on the date z-scale (not fl_z), including 0, p10 and p90
+date_z_obs <- (det_dat$yday - mean(det_dat$yday)) / sd(det_dat$yday)
+new_date_seq <- sort(unique(c(
+  0, date_p10, date_p90,
+  seq(min(date_z_obs), max(date_z_obs), length.out = 50)
+)))
+i0 <- which(new_date_seq == 0)
 
-for (i in seq_along(new_date_seq)) {
-  date <- new_date_seq[i]
+phi_date_direct <- matrix(NA, n_draws, length(new_date_seq))
+phi_date_indirect <- matrix(NA, n_draws, length(new_date_seq))
+phi_date_total <- matrix(NA, n_draws, length(new_date_seq))
+
+for (d in seq_len(n_draws)) {
+  # survival logit at each of the n_injury^2 injury combinations (no date or FL term)
+  base <- alpha_phi_draws[d] +
+    beta_hook_inj_draws[d] * cum_delta_draws[d, combo$h] +
+    beta_hndl_inj_draws[d] * cum_delta_draws[d, combo$j]
   
-  for (d in seq_len(n_draws)) {
+  # injury weights at date = 0, fl = 0 (reference)
+  w0 <- ord_logistic_probs(0, c_hook_draws[d, ])[combo$h] *
+    ord_logistic_probs(0, c_hndl_draws[d, ])[combo$j]
+  
+  for (i in seq_along(new_date_seq)) {
+    date <- new_date_seq[i]
     
-    # 1. Direct effect only (fl = 0, injury = baseline)
-    p_hook0 <- ord_logistic_probs(0, c_hook_draws[d, ])
-    p_hndl0 <- ord_logistic_probs(0, c_hndl_draws[d, ])
+    # typical FL at this date (conditional mean; project-year FL intercept at 0)
+    fl <- beta_date_fl_draws[d] * date
     
-    phi_date_weighted0 <- 0
-    for (h in seq_len(n_injury)) {
-      for (j in seq_len(n_injury)) {
-        logit_phi0 <- alpha_phi_draws[d] +
-          beta_date_phi_draws[d] * date +                       # fl varies here
-          beta_hook_inj_draws[d] * cum_delta_draws[d, h] +
-          beta_hndl_inj_draws[d] * cum_delta_draws[d, j]
-        phi_date_weighted0 <- phi_date_weighted0 + p_hook0[h] * p_hndl0[j] * plogis(logit_phi0)
-      }
-    }
-    phi_date_direct[d, i] <- phi_date_weighted0
-    
-    # 2. Direct + via injury (fl fixed at 0, marginalise over injury | date)
-    p_hook_date <- ord_logistic_probs(
-      beta_date_hook_draws[d] * date, c_hook_draws[d, ]
-    )
-    p_hndl_date <- ord_logistic_probs(
-      beta_date_hndl_draws[d] * date, c_hndl_draws[d, ]
-    )
-    
-    phi_inj <- 0
-    for (h in seq_len(n_injury)) {
-      for (j in seq_len(n_injury)) {
-        phi_inj <- phi_inj + p_hook_date[h] * p_hndl_date[j] * plogis(
-          alpha_phi_draws[d] +
-            beta_date_phi_draws[d] * date +
-            beta_hook_inj_draws[d] * cum_delta_draws[d, h] +
-            beta_hndl_inj_draws[d] * cum_delta_draws[d, j]
-        )
-      }
-    }
-    phi_date_via_inj[d, i] <- phi_inj
-    
-    # 3. Total effect: draw fl from its predictive distribution given date,
-    #    then marginalise over injury | fl, date
-    fl <- rnorm(1,
-                mean = beta_date_fl_draws[d] * date,
-                sd   = sigma_fl_draws[d])
-    
-    p_hook_total <- ord_logistic_probs(
+    # injury weights at this date and its typical FL
+    w <- ord_logistic_probs(
       beta_date_hook_draws[d] * date + beta_fl_hook_draws[d] * fl,
-      c_hook_draws[d, ]
-    )
-    p_hndl_total <- ord_logistic_probs(
-      beta_date_hndl_draws[d] * date + beta_fl_hndl_draws[d] * fl,
-      c_hndl_draws[d, ]
-    )
+      c_hook_draws[d, ])[combo$h] *
+      ord_logistic_probs(
+        beta_date_hndl_draws[d] * date + beta_fl_hndl_draws[d] * fl,
+        c_hndl_draws[d, ])[combo$j]
     
-    phi_total_acc <- 0
-    for (h in seq_len(n_injury)) {
-      for (j in seq_len(n_injury)) {
-        phi_total_acc <- phi_total_acc + p_hook_total[h] * p_hndl_total[j] *
-          plogis(
-            alpha_phi_draws[d] +
-              beta_date_phi_draws[d] * date +
-              beta_fl_phi_draws[d] * fl +
-              beta_hook_inj_draws[d] * cum_delta_draws[d, h] +
-              beta_hndl_inj_draws[d] * cum_delta_draws[d, j]
-          )
-      }
-    }
-    phi_date_total[d, i] <- phi_total_acc
+    date_term <- beta_date_phi_draws[d] * date
+    fl_term <- beta_fl_phi_draws[d] * fl
+    
+    phi_date_direct[d, i] <- sum(w0 * plogis(base + date_term))            # date -> survival only
+    phi_date_indirect[d, i] <- sum(w  * plogis(base + fl_term))              # date -> injury and date -> FL -> survival/injury
+    phi_date_total[d, i] <- sum(w  * plogis(base + date_term + fl_term))  # all routes
   }
 }
 
-summarise_date_matrix <- function(mat, date_seq, effect_label) {
+# all three coincide at the reference date
+stopifnot(
+  isTRUE(all.equal(phi_date_direct[, i0], phi_date_total[, i0])),
+  isTRUE(all.equal(phi_date_indirect[, i0], phi_date_total[, i0]))
+)
+
+summarise_matrix_date <- function(mat, date_seq, effect_label) {
   data.frame(
     date_z = date_seq,
     effect = effect_label,
@@ -1063,18 +1044,29 @@ summarise_date_matrix <- function(mat, date_seq, effect_label) {
     lower_90 = apply(mat, 2, quantile, probs = 0.05),
     upper_90 = apply(mat, 2, quantile, probs = 0.95)
   ) |>
-    mutate(date = (date_z * sd(det_dat$yday)) + mean(det_dat$yday))
+    mutate(yday = (date_z * sd(det_dat$yday)) + mean(det_dat$yday))
 }
 
 phi_date_effects <- bind_rows(
-  summarise_date_matrix(phi_date_direct,  new_date_seq, "Direct"),
-  summarise_date_matrix(phi_date_via_inj, new_date_seq, "Direct + injury"),
-  summarise_date_matrix(phi_date_total,   new_date_seq, "Total (incl. fl)")
+  summarise_matrix_date(phi_date_direct,   new_date_seq, "Direct"),
+  summarise_matrix_date(phi_date_indirect, new_date_seq, "Indirect"),
+  summarise_matrix_date(phi_date_total,    new_date_seq, "Total")
 )
 
-phi_date_total_plot <- ggplot(
-  phi_date_effects %>% filter(!effect == "Direct + injury"),
-  aes(x = date, y = median, colour = effect, fill = effect)
+phi_date_contrasts <- bind_rows(
+  summarise_matrix_date(phi_date_direct - phi_date_direct[, i0],  
+                        new_date_seq, "Direct"),
+  summarise_matrix_date(phi_date_indirect - phi_date_indirect[, i0],
+                        new_date_seq, "Indirect"),
+  summarise_matrix_date(phi_date_total - phi_date_total[, i0],  
+                        new_date_seq, "Total")
+)
+
+
+# combined conditional effects plot for fork length and date
+phi_date_contrasts_plot <- ggplot(
+  phi_date_contrasts %>% filter(!effect == "Total"),
+  aes(x = yday, y = median, colour = effect, fill = effect)
 ) +
   geom_ribbon(aes(ymin = lower_90, ymax = upper_90),
               alpha = 0.15, colour = NA) +
@@ -1082,61 +1074,80 @@ phi_date_total_plot <- ggplot(
   scale_colour_manual(
     values = c(
       "Direct" = "#2166AC",
-      # "Direct + injury" = "#F4A582",
-      "Total (incl. fl)" = "#A50026"
+      "Indirect" = "#A50026"
     ),
     name = "Effect"
   ) +
   scale_fill_manual(
     values = c(
       "Direct" = "#2166AC",
-      "Total (incl. fl)" = "#A50026"
+      "Indirect" = "#A50026"
     ),
     name = "Effect"
   ) +
   labs(x = "Tagging Date", y = "Survival Probability") +
+  lims(y = c(-0.045, 0.02)) +
   scale_x_continuous(
-    breaks = c(104, 181, 243),
-    labels = format(as.Date(c(104, 181, 243), origin = "2023-01-01"),
+    breaks = c(104, 171, 231),
+    labels = format(as.Date(c(104, 171, 231), origin = "2023-01-01"),
                     "%b %d"),
     expand = c(0, 0)
   ) +
   ggsidekick::theme_sleek() +
-  theme(legend.position = "bottom")
+  theme(legend.position = "none")
 
-png(
-  here::here("figs", paste("cjs_", file_name, sep = ""),
-             "phi_date_total_vs_direct.png"),
-  height = 4, width = 5, res = 250, units = "in"
-)
-phi_date_total_plot
-dev.off()
-
-
-direct_date_effect <- phi_date_direct[ , ncol(phi_date_direct)] - phi_date_direct[ , 1]
-total_date_effect <- phi_date_total[ , ncol(phi_date_total)] - phi_date_total[ , 1]
-date_hist_dat <- data.frame(
-  effect = c(
-    rep("Direct", times = nrow(phi_direct)),
-    rep("Total", times = nrow(phi_direct))
-  ),
-  est = c(direct_date_effect, total_date_effect),
-  var = "Tagging Date"
-)
-
-date_dens <- ggplot(date_hist_dat, aes(x = est)) +
-  geom_density(aes(colour = effect, fill = effect), alpha = 0.4) + 
-  scale_colour_manual(values = c(Direct = "#2166AC", Total = "#A50026"),
-                      name = "Effect") +
-  scale_fill_manual(values   = c(Direct = "#2166AC", Total = "#A50026"),
-                    name = "Effect") +
-  geom_vline(aes(xintercept = 0)) +
-  labs(
-    x = "Maximum Tagging Date Effect",
-    y = "Posterior Probability Density"
+phi_date_total_plot <- ggplot(
+  phi_date_effects %>% filter(effect == "Total"),
+  aes(x = yday, y = median)
+) +
+  geom_ribbon(aes(ymin = lower_90, ymax = upper_90),
+              alpha = 0.15, colour = NA) +
+  geom_line(linewidth = 0.9) +
+  labs(x = "Tagging Date", y = "Survival Probability") +
+  lims(y = c(0.925, 0.995)) +
+  scale_x_continuous(
+    breaks = c(104, 171, 231),
+    labels = format(as.Date(c(104, 171, 231), origin = "2023-01-01"),
+                    "%b %d"),
+    expand = c(0, 0)
   ) +
   ggsidekick::theme_sleek() +
   theme(legend.position = "none")
+
+
+# combined grid
+p_grid_ind1 <- plot_grid(
+  phi_fl_contrasts_plot + theme(axis.title.y = element_blank()), 
+  phi_date_contrasts_plot + theme(axis.title.y = element_blank()),
+  nrow = 2
+)
+y_label1 <- ggdraw() + 
+  draw_label(
+    "Relative Per Interval Survival Rate Effect", size = 11, angle = 90
+    )
+p_grid_ind1b <- plot_grid(
+  y_label1, p_grid_ind1, ncol = 2, rel_widths = c(0.08, 1)
+  )
+
+p_grid_ind2 <- plot_grid(
+  phi_fl_total_plot + theme(axis.title.y = element_blank()),
+  phi_date_total_plot + theme(axis.title.y = element_blank()),
+  nrow = 2
+)
+y_label2 <- ggdraw() + 
+  draw_label("Predicted Per Interval Survival Rate", size = 11, angle = 90)
+p_grid_ind2b <- plot_grid(
+  y_label2, p_grid_ind2, ncol = 2, rel_widths = c(0.08, 1)
+  )
+
+
+png(
+  here::here("figs", paste("cjs_", file_name, sep = ""),
+             "fl_date_cond_preds_panel.png"),
+  height = 4.5, width = 5, res = 300, units = "in"
+)
+plot_grid(p_grid_ind1b, p_grid_ind2b, ncol = 2)
+dev.off()
 
 
 ## injury effects
@@ -1222,35 +1233,6 @@ phi_hook_injury <- ggplot(phi_summary_inj_long %>% filter(source == "hook"),
   ) +
   ggsidekick::theme_sleek() 
 
-png(
-  here::here(
-    "figs", paste("cjs_", file_name, sep = ""), "phi_hook_injury_average.png"
-    ), 
-  height = 4, width = 4.5, res = 250, units = "in"
-)
-phi_hook_injury
-dev.off()
-
-
-hook_hist_dat <- data.frame(
-  effect = "Direct",
-  est = phi_calcs_hook_injury[ , ncol(phi_calcs_hook_injury)] - phi_calcs_hook_injury[ , 1],
-  var = "Hooking Injury"
-)
-
-hook_dens <- ggplot(hook_hist_dat, aes(x = est)) +
-  geom_density(colour = "#2166AC", fill = "#2166AC", alpha = 0.4) + 
-  geom_vline(aes(xintercept = 0)) +
-  labs(
-    x = "Maximum Hooking Injury Effect",
-    y = "Posterior Probability Density"
-  ) +
-  ggsidekick::theme_sleek() +
-  theme(legend.position = "none")
-
-
-
-
 phi_handle_injury <- ggplot(phi_summary_inj_long %>% filter(source == "hndl"),
                           aes(x = injury_label, y = median)) +
   geom_pointrange(
@@ -1262,31 +1244,6 @@ phi_handle_injury <- ggplot(phi_summary_inj_long %>% filter(source == "hndl"),
     y = "Survival Probability"
   ) +
   ggsidekick::theme_sleek() 
-
-png(
-  here::here(
-    "figs", paste("cjs_", file_name, sep = ""), "phi_handle_injury_average.png"
-  ), 
-  height = 4, width = 4.5, res = 250, units = "in"
-)
-phi_handle_injury
-dev.off()
-
-hndl_hist_dat <- data.frame(
-  effect = "Direct",
-  est = phi_calcs_hndl_injury[ , ncol(phi_calcs_hndl_injury)] - phi_calcs_hndl_injury[ , 1],
-  var = "Handling Injury"
-)
-
-hndl_dens <- ggplot(hndl_hist_dat, aes(x = est)) +
-  geom_density(colour = "#2166AC", fill = "#2166AC", alpha = 0.4) + 
-  geom_vline(aes(xintercept = 0)) +
-  labs(
-    x = "Maximum Handling Injury Effect",
-    y = "Posterior Probability Density"
-  ) +
-  ggsidekick::theme_sleek() +
-  theme(legend.position = "none")
 
 
 # Proportional contribution of injury levels (shared by hooking and handling)
@@ -1341,11 +1298,7 @@ colnames(phi_net) <- c("No net", "Net used")
 
 
 for (d in seq_len(n_draws)) {
-  
   for (net_val in 0:1) {  # 0 = no net, 1 = net used (matches net_use[i] - 1 coding)
-    
-    # NOTE: hook injury fixed at reference (no contribution to phi), consistent
-    # with how the FL/date "direct effect" lines treat injury 
     p_hndl <- ord_logistic_probs(
       beta_net_hndl_draws[d] * net_val,
       c_hndl_draws[d, ]
@@ -1380,30 +1333,6 @@ phi_net_plot <- ggplot(
   ) +
   labs(x = "Landing Net", y = "Survival Probability") +
   ggsidekick::theme_sleek()
-
-png(
-  here::here("figs", paste("cjs_", file_name, sep = ""),
-             "phi_net_pointrange.png"),
-  height = 4, width = 3.5, res = 250, units = "in"
-)
-phi_net_plot
-dev.off()
-
-net_hist_dat <- data.frame(
-  effect = "Total",
-  est = phi_net[ , ncol(phi_net)] - phi_net[ , 1],
-  var = "Net Use"
-)
-
-net_dens <- ggplot(net_hist_dat, aes(x = est)) +
-  geom_density(colour = "#A50026", fill = "#A50026", alpha = 0.4) + 
-  geom_vline(aes(xintercept = 0)) +
-  labs(
-    x = "Maximum Net Use Effect",
-    y = "Posterior Probability Density"
-  ) +
-  ggsidekick::theme_sleek() +
-  theme(legend.position = "none")
 
 
 ## hook size 
@@ -1470,9 +1399,6 @@ summarise_hooksize_slice <- function(mat_slice, hooksize_seq, fl_label) {
     )
 }
 
-# hook_col_pal <- c("#92C5DE", "#2166AC", "#053061")
-# names(hook_col_pal) <- names(fl_levels) 
-  
 phi_hooksize_effects <- bind_rows(
   lapply(names(fl_levels), function(lbl) {
     summarise_hooksize_slice(phi_hooksize[, , lbl], hooksize_seq, lbl)
@@ -1501,44 +1427,14 @@ phi_hooksize_plot <- ggplot(
   ) +
   theme(legend.position = "bottom")
 
-png(
-  here::here("figs", paste("cjs_", file_name, sep = ""),
-             "phi_hooksize_ribbon.png"),
-  height = 4, width = 5, res = 250, units = "in"
-)
-phi_hooksize_plot
-dev.off()
 
-
-# calculate for median size class
-hooksize_hist_dat <- data.frame(
-  effect = "Total",
-  est = phi_hooksize[ , ncol(phi_hooksize), 2] - phi_hooksize[ , 1, 2],
-  var = "Hook Size"
-)
-
-hooksize_dens <- ggplot(hooksize_hist_dat, aes(x = est)) +
-  geom_density(colour = "#A50026", fill = "#A50026", alpha = 0.4) + 
-  geom_vline(aes(xintercept = 0)) +
-  labs(
-    x = "Maximum Hook Size Effect",
-    y = "Posterior Probability Density"
-  ) +
-  ggsidekick::theme_sleek() +
-  theme(legend.position = "none")
-
-
-
-library(cowplot)
-
+# make multipanel focusing just on geartype and injury scores
 p_grid_inj_surv <- plot_grid(
-  phi_fl_total + theme(legend.position = "none", axis.title.y = element_blank()), 
-  phi_date_total_plot + theme(legend.position = "none", axis.title.y = element_blank()),
   phi_hook_injury + theme(axis.title.y = element_blank()),
   phi_handle_injury + theme(axis.title.y = element_blank()),
   phi_hooksize_plot + theme(axis.title.y = element_blank()),
   phi_net_plot + theme(axis.title.y = element_blank()), 
-  nrow = 3
+  nrow = 2
 )
 
 y_label <- ggdraw() + 
@@ -1546,40 +1442,11 @@ y_label <- ggdraw() +
 
 png(
   here::here("figs", paste("cjs_", file_name, sep = ""),
-             "cond_preds_panel.png"),
-  height = 7.75, width = 5.5, res = 300, units = "in"
+             "inj_cond_preds_panel.png"),
+  height = 5.5, width = 5.5, res = 300, units = "in"
 )
 plot_grid(y_label, p_grid_inj_surv, ncol = 2, rel_widths = c(0.04, 1))
 dev.off()
-
-
-# make multipanel figure showing density of all covariate effects
-dens_dat <- list(
-  fl_hist_dat, date_hist_dat, hook_hist_dat, hndl_hist_dat, hooksize_hist_dat,
-  net_hist_dat
-) %>% 
-  bind_rows() %>% 
-  group_by(var) %>% 
-  mutate(
-    median = median(est),
-    lower_90 = quantile(est, probs = 0.05),
-    upper_90 = quantile(est, probs = 0.95)
-  )
-
-ggplot(dens_dat, aes(x = median, y = var)) +
-  geom_pointrange(aes(xmax = upper_90, xmin = lower_90, 
-                      colour = effect, fill = effect)) + 
-  scale_colour_manual(values = c(Direct = "#2166AC", Total = "#A50026"),
-                      name = "Effect") +
-  scale_fill_manual(values   = c(Direct = "#2166AC", Total = "#A50026"),
-                    name = "Effect") +
-  geom_vline(aes(xintercept = 0)) +
-  labs(
-    x = "Maximum Covariate Effect",
-    y = "Posterior Probability Density"
-  ) +
-  ggsidekick::theme_sleek() +
-  theme(legend.position = "none") 
 
 
 
@@ -1631,24 +1498,10 @@ round(cor(inj_df), 2)
 ## Cumulative survival across scenarios
 
 fl_mean <- 0
-fl_p10 <- unname(
-  (quantile(det_dat$fl, 0.10) - mean(det_dat$fl)) / sd(det_dat$fl)
-  )
-fl_p90 <- unname(
-  (quantile(det_dat$fl, 0.90) - mean(det_dat$fl)) / sd(det_dat$fl)
-)
 date_mean <- 0
-date_p10 <- unname(
-  (quantile(det_dat$yday, 0.10) - mean(det_dat$yday)) / sd(det_dat$yday)
-  )
-date_p90 <- unname(
-  (quantile(det_dat$yday, 0.90) - mean(det_dat$yday)) / sd(det_dat$yday)
-)
 hooksize_mean <- 0
 hooksize_p10 <- unname(quantile(det_dat$hook_gap_within, 0.10))
 hooksize_p90 <- unname(quantile(det_dat$hook_gap_within, 0.90))
-
-
 
 # Reference: mean FL, mean date, no injury (deterministic)
 phi_ref <- interval_phi(
@@ -1661,7 +1514,7 @@ phi_ref <- interval_phi(
 # distribution
 phi_ref_implied <- interval_phi_implied(
   draws_in = draws, det_dat_in = det_dat,
-  fl = fl_mean, date_z = date_mean
+  fl = fl_mean, date_z = date_mean, 
 )
 
 # FL: 10th percentile FL, FL-implied injury, date/net/hook gap at reference
@@ -1750,7 +1603,7 @@ cum_phi_scenarios
 dev.off()
 
 
-# as above but calculate as difference relative to referece_implied
+# as above but calculate as difference relative to reference_implied
 cum_surv_diff <- bind_rows(
   cum_surv_difference(phi_opt, phi_ref, label = scenario_labels[1]),
   cum_surv_difference(phi_ref_implied, phi_ref, label = scenario_labels[2]),

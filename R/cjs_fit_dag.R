@@ -836,7 +836,92 @@ phi_yp_logit
 dev.off()
 
 
-## MULTIPLANEL CONDITIONAL EFFECTS
+## SLOPE POSTERIORS ------------------------------------------------------------
+
+surv_betas <- as.data.frame(
+  draws[, c("beta_date_phi", "beta_fl_phi", "beta_hook_injury_phi", 
+            "beta_hndl_injury_phi")]
+  ) %>% 
+  pivot_longer(
+    everything(),
+    names_to = "par",
+    values_to = "est"
+  ) %>% 
+  group_by(par) %>% 
+  summarize(
+    median = median(est),
+    up = rethinking::HPDI(est, prob = 0.9)[2],
+    lo = rethinking::HPDI(est, prob = 0.9)[1]
+  ) %>% 
+  mutate(
+    model = "Survival Submodel",
+    model2 = "survival",
+    par_new = factor(
+      par, labels = c("Date", "Fork Length", "Handling\nInjury", "Hooking\nInjury"))
+  )
+
+injury_betas <- as.data.frame(
+  draws[, c("beta_gap_hook_within", "beta_fl_hook", "beta_int_hook", 
+            "beta_fl_hndl", "beta_date_hook", "beta_date_hndl", 
+            "beta_net_hndl_within")]
+) %>% 
+  pivot_longer(
+    everything(),
+    names_to = "par",
+    values_to = "est"
+  ) %>% 
+  group_by(par) %>% 
+  summarize(
+    median = median(est),
+    up = rethinking::HPDI(est, prob = 0.9)[2],
+    lo = rethinking::HPDI(est, prob = 0.9)[1]
+  ) %>% 
+  mutate(
+    model = "Injury Submodel",
+    model2 = ifelse(grepl("hook", par), "hook", "handling"),
+    par_new = case_when(
+      grepl("date", par) ~ "Date",
+      grepl("fl", par) ~ "Fork Length",
+      grepl("gap", par) ~ "Hook Gap",
+      grepl("int", par) ~ "Hook Gap x\nFL Int.",
+      grepl("net", par) ~ "Net Use"
+    ) %>% 
+      factor(., levels = c("Date", "Fork Length", "Net Use", "Hook Gap",
+                           "Hook Gap x\nFL Int."))
+  )
+
+beta_post <- rbind(surv_betas, injury_betas)
+
+posterior_pal <- c(
+  "survival" = "#009E73",
+  "hook" = "#E69F00",
+  "handling" = "#CC79A7"
+)
+
+betas_post <- ggplot(beta_post, aes(y = fct_rev(par_new), x = median, fill = model2)) +
+  geom_vline(aes(xintercept = 0), lty = 2) +
+  geom_pointrange(aes(xmin = lo, xmax = up), shape = 21, 
+                  position = position_dodge(width = 0.5)) +
+  ggsidekick::theme_sleek() +
+  labs(
+    x = "Posterior Estimate (logit-space)"
+  ) + 
+  scale_fill_manual(values = posterior_pal, guide = "none") +
+  theme(
+    axis.title.y = element_blank()
+  ) +
+  facet_wrap(~model, scales = "free")
+
+png(
+  here::here("figs", paste("cjs_", file_name, sep = ""),
+             "betas_posterior.png"),
+  height = 3.75, width = 7.5, res = 300, units = "in"
+)
+betas_post
+dev.off()
+
+
+## CONDITIONAL SURVIVAL PREDICTIONS --------------------------------------------
 
 ## size effects (include both direct effect and total effect mediated by 
 # correlation with injury scores) 
@@ -1449,15 +1534,6 @@ plot_grid(y_label, p_grid_inj_surv, ncol = 2, rel_widths = c(0.04, 1))
 dev.off()
 
 
-
-## summarize all posteriors
-par_list <- list(alpha_phi_draws, beta_fl_phi_draws, beta_date_phi_draws, 
-                 beta_hooksize_hook_draws, beta_fl_hook_draws, beta_date_hook_draws,
-                 beta_fl_hooksize_hook_draws,
-                 beta_net_hndl_draws, beta_hook_inj_draws, beta_hndl_inj_draws)
-purrr::map(par_list, quantile)
-
-
 ## Evaluate joint posterior of injury effects to identify potential confounds
 n_injury <- length(unique(det_dat$hook_inj))
 delta_names <- paste0("delta[", seq_len(n_injury - 1), "]")
@@ -1553,8 +1629,12 @@ phi_pess <- interval_phi_implied(
   fl = fl_p10, date_z = date_p10, net_val = 1, hooksize_z = hooksize_p90
 )
 
-scenario_labels <- c("Optimistic", "Reference Implied",
+scenario_labels <- c("Optimistic", "Reference\nImplied",
                      "FL", "Date", "Net", "Hook Size", "Pessimistic")
+scenario_cols <- setNames(
+  rev(RColorBrewer::brewer.pal(7, "RdYlBu")),
+  scenario_labels
+)
 
 cum_surv_scenarios <- bind_rows(
   cum_surv_penultimate(phi_opt, scenario_labels[1]),
@@ -1572,14 +1652,6 @@ saveRDS(cum_surv_scenarios,
 
 cum_surv_scenarios <- readRDS(here::here("data", "cumulative_surv_scenarios_ref.rds"))
 
-# Sequential blue -> red palette tied to scenario severity, consistent with
-# the blue/green/orange/red convention used elsewhere, but ColorBrewer-based
-# (RdYlBu, reversed) so it scales cleanly to 6 categories with the mild/severe
-# anchors (Reference, Pessimistic) at the visually intuitive ends
-scenario_cols <- setNames(
-  rev(RColorBrewer::brewer.pal(7, "RdYlBu")),
-  scenario_labels
-)
 
 cum_phi_scenarios <- ggplot(
   cum_surv_scenarios,

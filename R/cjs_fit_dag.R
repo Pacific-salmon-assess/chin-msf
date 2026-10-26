@@ -160,7 +160,7 @@ det_dat_long <- det_dat %>%
 
 ## MODEL FIT -------------------------------------------------------------------
 
-file_names <- paste("v4.7", c("15day", "25day", "50day"), sep = "_") #v4.6_25day
+file_names <- paste("v4.8", c("15day", "25day", "50day"), sep = "_") #v4.6_25day
 
 fit_foo <- function(det_dat, mod_name = "v4.7") {
   y <- det_dat %>%
@@ -207,9 +207,9 @@ fit_foo <- function(det_dat, mod_name = "v4.7") {
   return(fit)
 }
 
-fit_15day <- fit_foo(det_dat_list$det_mat_15, mod_name = "v4.7")
-fit_25day <- fit_foo(det_dat_list$det_mat_25, mod_name = "v4.7")
-fit_50day <- fit_foo(det_dat_list$det_mat_50, mod_name = "v4.7")
+fit_15day <- fit_foo(det_dat_list$det_mat_15, mod_name = "v4.8")
+fit_25day <- fit_foo(det_dat_list$det_mat_25, mod_name = "v4.8")
+fit_50day <- fit_foo(det_dat_list$det_mat_50, mod_name = "v4.8")
 
 draws <- fit_25day$draws(format = "draws_matrix")
 
@@ -540,72 +540,6 @@ ppc_out
 dev.off()
 
 
-# check whether biases in cr-jdf are a result of sparsity in final intervals
-det_dat_long %>%
-  # filter(interval_n == "8") %>%   # exclude masked & release occasion
-  filter(grepl("cr-bam", year_project)) %>% 
-  group_by(year_project, interval) %>%
-  summarise(
-    n_observable  = n(),
-    n_detected    = sum(obs >= 1),           # in-system (1) or exit (2)
-    n_in_system   = sum(obs == 1),
-    n_exit        = sum(obs == 2),
-    n_undetected  = sum(obs == 0),
-    n_exited_prev  = sum(obs == -1),
-    det_rate      = mean(obs >= 1),
-    .groups = "drop"
-  ) %>%
-  arrange(year_project, interval) %>%
-  print(n = Inf)
-
-
-# note that absolute number of estimated exits is approximately correct, timing 
-# is just misallocated resulting in biases that are accentuated as denominator
-# shrinks 
-ppc_outcomes_counts <- yrep_long %>%
-  filter(str_detect(year_project, "cr-bam"),
-         obs != -1, obs != 3) %>%   # condition on observed at-risk pool
-  group_by(.draw, year_project, interval_n) %>%
-  summarise(n_exit_rep = sum(y_rep == 2), .groups = "drop") %>% 
-  group_by(year_project, interval_n) %>%
-  summarise(
-    med_exits = median(n_exit_rep),
-    lo = quantile(n_exit_rep, 0.1),
-    hi = quantile(n_exit_rep, 0.9),
-    .groups = "drop"
-  ) %>%
-  left_join(
-    det_dat_long %>%
-      filter(str_detect(year_project, "cr-bam")) %>%
-      group_by(year_project, interval_n) %>%
-      summarise(n_exit_obs = sum(obs == 2), .groups = "drop"),
-    by = c("year_project", "interval_n")
-  )  %>% 
-  filter(!interval_n == "1") %>% 
-  left_join(., yp_key %>% select(year, year_project, project_label),
-            by = "year_project") %>% 
-  mutate(
-    year_project_label = paste(project_label, year, sep = "\n"),
-    interval_f = factor(
-      interval_n,
-      labels = c(det_colnames[-1])
-    )
-  )
-
-ppc_counts <- ggplot(data = ppc_outcomes_counts, aes(x = interval_f)) +
-  geom_pointrange(aes(y = med_exits, ymin = lo, ymax = hi)) +
-  geom_point(aes(y = n_exit_obs), color = "red") +
-  facet_wrap(~year_project_label) +
-  labs(x = "Interval", y = "Number of Exits") +
-  ggsidekick::theme_sleek() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
-
-
-png(here::here("figs", 
-               paste("cjs_", file_name, sep = ""), "ppc_counts_out.png"), 
-    height = 3, width = 5.5, res = 250, units = "in")
-ppc_counts
-dev.off()
 
 
 ## DETECTION PROB POSTERIOR ----------------------------------------------------
@@ -2417,18 +2351,21 @@ dev.off()
 
 ## SENSITIVITY ANALSIS ---------------------------------------------------------
 
-fig_dir <- here::here("figs", "cjs_v4.7_sensitivity")
+model_name <- "4.8"
+fig_path <- paste("cjs_", model_name, "_sensitivity", sep = "")
+
+fig_dir <- here::here("figs", fig_path)
 if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
 
 
 draws_15day <- readRDS(
-  here::here("data", "model_fits", "draws_v4.7_15day.rds")
+  here::here("data", "model_fits", "draws_v4.8_15day.rds")
 )
 draws_25day <- readRDS(
-  here::here("data", "model_fits", "draws_v4.7_25day.rds")
+  here::here("data", "model_fits", "draws_v4.8_25day.rds")
 )
 draws_50day <- readRDS(
-  here::here("data", "model_fits", "draws_v4.7_50day.rds")
+  here::here("data", "model_fits", "draws_v4.8_50day.rds")
 )
 
 

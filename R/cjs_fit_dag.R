@@ -122,40 +122,6 @@ det_dat_long <- det_dat %>%
     ),
     interval_n = as.numeric(interval)
   ) 
-# 
-# ggplot(det_dat_long, aes(x = interval, fill = as.factor(obs))) +
-#   geom_bar(position = "fill") +
-#   facet_wrap(~ project) +
-#   scale_y_continuous(labels = scales::percent) +
-#   theme_minimal() +
-#   theme(
-#     axis.text.x = element_text(
-#       angle = 45,
-#       hjust = 1
-#     )
-#   )
-# 
-# ggplot(det_dat, aes(x = project, fill = as.factor(hook_inj))) +
-#   geom_bar(position = "fill") +
-#   scale_y_continuous(labels = scales::percent) +
-#   theme_minimal() +
-#   theme(
-#     axis.text.x = element_text(
-#       angle = 45,
-#       hjust = 1
-#     )
-#   )
-# 
-# ggplot(det_dat, aes(x = project, fill = as.factor(hndl_inj))) +
-#   geom_bar(position = "fill") +
-#   scale_y_continuous(labels = scales::percent) +
-#   theme_minimal() +
-#   theme(
-#     axis.text.x = element_text(
-#       angle = 45,
-#       hjust = 1
-#     )
-#   )
 
 
 ## MODEL FIT -------------------------------------------------------------------
@@ -668,18 +634,22 @@ phi_t
 dev.off()
 
 
-# cumulative survival (ignore last stage due to confounding)
+# cumulative survival - marginalize over injury distribution instead of fixing 
+# at 0
+phi_mat_t <- interval_phi_implied(draws, det_dat, fl = 0, date_z = 0, 
+                                  net_val = 0, hooksize_z = 0)
+
+
 n_draws <- nrow(phi_calcs)
 cum_surv_calcs <- matrix(1, nrow = n_draws, ncol = n_occ_minus_1 + 1)
 
 for (draw in 1:n_draws) {
-  # Cumulative product of interval survivals
-  cum_surv_calcs[draw, 2:(n_occ_minus_1 + 1)] <- cumprod(plogis(phi_calcs[draw, ]))
+  cum_surv_calcs[draw, 2:(n_occ_minus_1 + 1)] <- cumprod(phi_mat_t[draw, ])
 }
 
 cum_surv_calcs <- cbind(
   rep(1, n_draws),  # Occasion 1: all alive
-  t(apply(plogis(phi_calcs), 1, cumprod))  # Cumulative product for each draw
+  t(apply(phi_mat_t, 1, cumprod))  # Cumulative product for each draw
 )
 
 interval_days <- if (grepl("25day", file_name)) {
@@ -721,6 +691,8 @@ png(here::here("figs", paste("cjs_", file_name, sep = ""), "cum_phi_t.png"),
     height = 4, width = 5, res = 250, units = "in")
 cum_phi_t
 dev.off()
+
+
 
 
 ## project year random effects
@@ -1007,6 +979,13 @@ combo <- expand.grid(h = seq_len(n_injury), j = seq_len(n_injury))  # h varies f
 
 # grid on the date z-scale (not fl_z), including 0, p10 and p90
 date_z_obs <- (det_dat$yday - mean(det_dat$yday)) / sd(det_dat$yday)
+
+date_p10 <- unname(
+  (quantile(det_dat$yday, 0.10) - mean(det_dat$yday)) / sd(det_dat$yday)
+)
+date_p90 <- unname(
+  (quantile(det_dat$yday, 0.90) - mean(det_dat$yday)) / sd(det_dat$yday)
+)
 new_date_seq <- sort(unique(c(
   0, date_p10, date_p90,
   seq(min(date_z_obs), max(date_z_obs), length.out = 50)
@@ -2488,12 +2467,6 @@ dev.off()
 # among sens analyses
 
 # same individuals are used for all sens analyses so these values shared
-fl_p10 <- unname(
-  (quantile(det_dat$fl, 0.10) - mean(det_dat$fl)) / sd(det_dat$fl)
-)
-date_p10 <- unname(
-  (quantile(det_dat$yday, 0.10) - mean(det_dat$yday)) / sd(det_dat$yday)
-)
 fl_mean <- 0
 date_mean <- 0
 hooksize_p90 <- unname(quantile(det_dat$hook_gap_within, 0.90))

@@ -126,7 +126,7 @@ det_dat_long <- det_dat %>%
 
 ## MODEL FIT -------------------------------------------------------------------
 
-file_names <- paste("v4.8", c("15day", "25day", "50day"), sep = "_") #v4.6_25day
+file_names <- paste("v4.8", c("15day", "25day", "50day"), sep = "_") 
 
 fit_foo <- function(det_dat, mod_name = "v4.7") {
   y <- det_dat %>%
@@ -2456,7 +2456,7 @@ cum_phi_t_sens <- rbind(low_sens, high_sens) %>%
     legend.position = "top"
   )
 
-png(here::here("figs", "cjs_v4.7_sensitivity", "cum_phi_t_sens.png"), 
+png(here::here("figs", fig_path, "cum_phi_t_sens.png"), 
     height = 3.75, width = 6.5, res = 250, units = "in")
 cum_phi_t_sens
 dev.off()
@@ -2573,7 +2573,7 @@ cum_phi_scenarios <- ggplot(
   ggsidekick::theme_sleek() + 
   facet_wrap(~label)
 
-png(here::here("figs", "cjs_v4.7_sensitivity", "cum_phi_scenario.png"), 
+png(here::here("figs", fig_path, "cum_phi_scenario.png"), 
     height = 4.5, width = 5.5, res = 300, units = "in")
 cum_phi_scenarios
 dev.off()
@@ -2592,7 +2592,7 @@ cum_phi_reference <- ggplot(
        y = "Cumulative Survival Probability\n(to penultimate interval)") +
   ggsidekick::theme_sleek() 
 
-png(here::here("figs", "cjs_v4.7_sensitivity", "cum_phi_reference.png"), 
+png(here::here("figs", fig_path, "cum_phi_reference.png"), 
     height = 4, width = 4, res = 300, units = "in")
 cum_phi_reference
 dev.off()
@@ -2629,7 +2629,7 @@ cum_phi_diff <- ggplot(
   labs(x = NULL, y = "Difference from Reference") +
   ggsidekick::theme_sleek()
 
-png(here::here("figs", "cjs_v4.7_sensitivity", "cum_phi_difference.png"), 
+png(here::here("figs", fig_path, "cum_phi_difference.png"), 
     height = 4.5, width = 5.5, res = 300, units = "in")
 cum_phi_diff
 dev.off()

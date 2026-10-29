@@ -231,6 +231,15 @@ ord_logistic_probs <- function(mu, cuts) {
 }
 
 
+# Ordered-logistic category probabilities, vectorized over draws.
+# eta: length n_draws; cuts: n_draws x (K - 1). Returns n_draws x K.
+# Matches Stan's ordered_logistic: P(Y > k) = inv_logit(eta - c_k).
+ord_probs_vec <- function(eta, cuts) {
+  K <- ncol(cuts) + 1
+  aug <- cbind(1, plogis(eta - cuts), 0)
+  aug[, 1:K, drop = FALSE] - aug[, 2:(K + 1), drop = FALSE]
+}
+
 # Reference: direct effects only
 interval_phi <- function(draws_in, det_dat_in,
                          fl = 0, date_z = 0, hook_eff, hndl_eff) {
@@ -260,19 +269,26 @@ interval_phi <- function(draws_in, det_dat_in,
   phi_mat
 }
 
-# General implied-injury function: jointly marginalises over
-# hook and handling injury given fl, date, net use, and hook gap.
+# General implied-injury function: jointly marginalises over hook and handling 
+# injury given fl, date, net use, and hook gap.
 interval_phi_implied <- function(draws_in, det_dat_in,
                                  fl = NULL, date_z = 0, net_val = 0,
-                                 hooksize_z = 0) {
+                                 hooksize_z = 0,
+                                 yr_proj = NA_integer_) {
   
-  n_occ_minus_1 <- det_dat_in %>% 
-    select(starts_with("det_")) %>% 
+  n_occ_minus_1 <- det_dat_in %>%
+    select(starts_with("det_")) %>%
     ncol() - 1
-  n_draws <- nrow(draws_in)
+  n_int    <- n_occ_minus_1
+  n_draws  <- nrow(draws_in)
   n_injury <- length(unique(det_dat_in$hook_inj))
   
-  beta_date_hook_draws <- as.vector(draws_in[, "beta_date_hook"])
+  # Coerce to a plain numeric matrix. A posterior::draws_matrix keeps dimensions when
+  # indexed (x[d, ] is 1 x n, not a vector), which turns outer() output into a 3-D array.
+  draws_in <- matrix(as.numeric(draws_in), nrow = n_draws,
+                     dimnames = list(NULL, colnames(draws_in)))
+  
+  beta_date_hook_draws <-as.vector(draws_in[, "beta_date_hook"])
   beta_date_hndl_draws <- as.vector(draws_in[, "beta_date_hndl"])
   beta_date_fl_draws <- as.vector(draws_in[, "beta_date_fl"])
   beta_fl_hook_draws <- as.vector(draws_in[, "beta_fl_hook"])
@@ -281,39 +297,47 @@ interval_phi_implied <- function(draws_in, det_dat_in,
   beta_fl_hooksize_hook_draws <- as.vector(draws_in[, "beta_int_hook"])
   beta_net_hndl_draws <- as.vector(draws_in[, "beta_net_hndl_within"])
   c_hook_draws <- as.matrix(
-    draws_in[, paste0("c_hook[", seq_len(n_injury - 1), "]")]
-  )
+    draws_in[, paste0("c_hook[", seq_len(n_injury - 1), "]")])
   c_hndl_draws <- as.matrix(
-    draws_in[, paste0("c_hndl[", seq_len(n_injury - 1), "]")]
-  )
+    draws_in[, paste0("c_hndl[", seq_len(n_injury - 1), "]")])
   
   alpha_phi_draws <- as.vector(draws_in[, "alpha_phi"])
   alpha_t_phi_draws <- as.matrix(
-    draws_in[, paste0("alpha_t_phi[", seq_len(n_occ_minus_1), "]")])
+    draws_in[, paste0("alpha_t_phi[", seq_len(n_int), "]")])
   beta_date_phi_draws <- as.vector(draws_in[, "beta_date_phi"])
-  beta_fl_phi_draws <- as.vector(draws_in[, "beta_fl_phi"])
+  beta_fl_phi_draws   <- as.vector(draws_in[, "beta_fl_phi"])
   beta_hook_inj_draws <- as.vector(draws_in[, "beta_hook_injury_phi"])
   beta_hndl_inj_draws <- as.vector(draws_in[, "beta_hndl_injury_phi"])
   
+  yr_proj_d <- if (is.null(yr_proj) || is.na(yr_proj)) {
+    rep(0, n_draws)
+  } else {
+    as.vector(draws_in[, paste0("alpha_yr_proj_phi[", yr_proj, "]")])
+  }
+  
   # FL per draw:
-  #  - fl = NULL: typical FL given date (date -> FL link on); equals 0 when date_z = 0
+  #  - fl = NULL: typical FL given date (date -> FL link on); 0 when date_z = 0
   #  - fl numeric: FL set by intervention (date -> FL link cut)
   fl_d <- if (is.null(fl)) beta_date_fl_draws * date_z else rep_len(fl, n_draws)
   
-  cum_delta_draws <- matrix(0, nrow = n_draws, ncol = n_injury)
-  
   delta_draws <- as.matrix(
     draws_in[, paste0("delta[", seq_len(n_injury - 1), "]")]
-  )
-  
+    )
+  cum_delta_draws <- matrix(0, nrow = n_draws, ncol = n_injury)
   for (k in 2:n_injury) {
     cum_delta_draws[, k] <- rowSums(delta_draws[, seq_len(k - 1), drop = FALSE])
   }
   
-  phi_mat <- matrix(0, nrow = n_draws, ncol = n_occ_minus_1)
+  # all (hook, handling) injury combinations
+  combo <- expand.grid(h = seq_len(n_injury), j = seq_len(n_injury))
+  
+  phi_mat  <- matrix(0, nrow = n_draws, ncol = n_int)  # survivor-weighted interval phi
+  cum_surv <- matrix(0, nrow = n_draws, ncol = n_int)  # injury-averaged cumulative survival
+  
   for (d in seq_len(n_draws)) {
     fl_i <- fl_d[d]
     
+    # injury mix at release
     p_hook <- ord_logistic_probs(
       beta_date_hook_draws[d] * date_z +
         beta_fl_hook_draws[d] * fl_i +
@@ -327,22 +351,27 @@ interval_phi_implied <- function(draws_in, det_dat_in,
         beta_net_hndl_draws[d] * net_val,
       c_hndl_draws[d, ]
     )
-    for (h in seq_len(n_injury)) {
-      for (j in seq_len(n_injury)) {
-        w <- p_hook[h] * p_hndl[j]
-        for (t in seq_len(n_occ_minus_1)) {
-          phi_mat[d, t] <- phi_mat[d, t] + w * plogis(
-            alpha_phi_draws[d] +
-              alpha_t_phi_draws[d, t] +
-              beta_date_phi_draws[d] * date_z +
-              beta_fl_phi_draws[d] * fl_i +
-              beta_hook_inj_draws[d] * cum_delta_draws[d, h] +
-              beta_hndl_inj_draws[d] * cum_delta_draws[d, j]
-          )
-        }
-      }
-    }
+    w <- p_hook[combo$h] * p_hndl[combo$j] # length n_injury^2, sums to 1
+    
+    # phi for every injury combination (rows) x interval (cols)
+    eta_c <- alpha_phi_draws[d] +
+      yr_proj_d[d] +
+      beta_date_phi_draws[d] * date_z +
+      beta_fl_phi_draws[d] * fl_i +
+      beta_hook_inj_draws[d] * cum_delta_draws[d, combo$h] +
+      beta_hndl_inj_draws[d] * cum_delta_draws[d, combo$j]
+    phi_c <- plogis(
+      outer(as.vector(eta_c), as.vector(alpha_t_phi_draws[d, ]), "+")
+      )
+    
+    # cumulative survival for every combination, then average
+    S_c <- phi_c
+    if (n_int > 1) for (t in 2:n_int) S_c[, t] <- S_c[, t - 1] * phi_c[, t]
+    S <- colSums(w * S_c)
+    
+    phi_mat[d, ] <- S / c(1, S[-n_int])# = survivor-weighted mean phi
   }
+  
   phi_mat
 }
 
@@ -383,6 +412,10 @@ cum_surv_difference <- function(phi_mat1, phi_mat2, label = NULL) {
   )
 }
 
+get1 <- function(nm) unname(as.vector(draws_mat[, nm]))
+getm <- function(prefix, idx) {
+  unname(draws_mat[, paste0(prefix, "[", idx, "]"), drop = FALSE])
+}
 
 ## POSTERIOR PREDICTIVE CHECK --------------------------------------------------
 
@@ -640,7 +673,7 @@ phi_mat_t <- interval_phi_implied(draws, det_dat, fl = 0, date_z = 0,
                                   net_val = 0, hooksize_z = 0)
 
 
-n_draws <- nrow(phi_calcs)
+n_draws <- nrow(phi_mat_t)
 cum_surv_calcs <- matrix(1, nrow = n_draws, ncol = n_occ_minus_1 + 1)
 
 for (draw in 1:n_draws) {
@@ -693,9 +726,8 @@ cum_phi_t
 dev.off()
 
 
+## AMONG PROJECT VARIATION -----------------------------------------------------
 
-
-## project year random effects
 draws_phi_yp <- subset_draws(
   draws, 
   variables = c("alpha_phi", "alpha_yr_proj_phi")
@@ -743,6 +775,125 @@ phi_yp_logit
 dev.off()
 
 
+## cumulative survival among projects
+fl_val <- 0                          
+date_z  <- 0
+gap_within_val <- 0
+net_within_val <- 1 - mean(det_dat$net_use_n) # net-using fish in a project with average net-use rate
+
+draws_mat <- as.matrix(draws)
+n_draws <- nrow(draws_mat)
+n_int <- n_occ_minus_1 - 1  # drop final interval (phi confounded with p)
+n_injury <- length(unique(det_dat$hook_inj))
+
+cohorts <- det_dat %>%
+  distinct(year_project_n, year_project, project, project_n) %>%
+  arrange(year_project_n)
+n_coh <- nrow(cohorts)
+stopifnot(!anyDuplicated(cohorts$year_project_n))  # each year_project maps to one project
+
+stopifnot(
+  max(cohorts$project_n) <= sum(grepl("^alpha_proj_hook\\[", colnames(draws_mat))),
+  max(cohorts$year_project_n) <= sum(grepl("^alpha_yr_proj_phi\\[", colnames(draws_mat)))
+)
+
+alpha_phi <- get1("alpha_phi")
+beta_date_phi <- get1("beta_date_phi")
+beta_fl_phi <- get1("beta_fl_phi")
+beta_hook_inj <- get1("beta_hook_injury_phi")
+beta_hndl_inj <- get1("beta_hndl_injury_phi")
+beta_date_hook <- get1("beta_date_hook")
+beta_date_hndl <- get1("beta_date_hndl")
+beta_fl_hook <- get1("beta_fl_hook")
+beta_fl_hndl <- get1("beta_fl_hndl")
+beta_gap_hook_within <- get1("beta_gap_hook_within")
+beta_int_hook <- get1("beta_int_hook")
+beta_net_hndl_within <- get1("beta_net_hndl_within")
+
+c_hook <- getm("c_hook", seq_len(n_injury - 1))
+c_hndl <- getm("c_hndl", seq_len(n_injury - 1))
+alpha_t_phi <- getm("alpha_t_phi", seq_len(n_int))
+
+delta_d <- getm("delta", seq_len(n_injury - 1))
+cum_delta <- cbind(0, t(apply(delta_d, 1, cumsum)))  # n_draws x n_injury
+
+cum_surv <- array(0, dim = c(n_draws, n_coh, n_int),
+                  dimnames = list(NULL, as.character(cohorts$year_project), NULL))
+
+for (k in seq_len(n_coh)) {
+  pj <- cohorts$project_n[k]
+  yp <- cohorts$year_project_n[k]
+  
+  eta_hook <- beta_date_hook * date_z +
+    beta_fl_hook * fl_val +
+    beta_gap_hook_within * gap_within_val +
+    beta_int_hook * fl_val * gap_within_val +
+    get1(paste0("alpha_proj_hook[", pj, "]"))
+  eta_hndl <- beta_date_hndl * date_z +
+    beta_fl_hndl * fl_val +
+    beta_net_hndl_within * net_within_val +
+    get1(paste0("alpha_proj_hndl[", pj, "]"))
+  
+  p_hook <- ord_probs_vec(eta_hook, c_hook)  # n_draws x n_injury
+  p_hndl <- ord_probs_vec(eta_hndl, c_hndl)
+  
+  eta_base <- alpha_phi +
+    get1(paste0("alpha_yr_proj_phi[", yp, "]")) +
+    beta_date_phi * date_z +
+    beta_fl_phi * fl_val
+  
+  for (h in seq_len(n_injury)) {
+    for (j in seq_len(n_injury)) {
+      w <- p_hook[, h] * p_hndl[, j]
+      eta <- eta_base + beta_hook_inj * cum_delta[, h] + beta_hndl_inj * cum_delta[, j]
+      phi_t <- plogis(eta + alpha_t_phi)       # n_draws x n_int (eta recycles down columns)
+      cs <- phi_t
+      if (n_int > 1) for (t in 2:n_int) cs[, t] <- cs[, t - 1] * phi_t[, t]
+      cum_surv[, k, ] <- cum_surv[, k, ] + w * cs
+    }
+  }
+}
+
+# calculate difference relative to implied reference scenario
+S_pen <- cum_surv[, , n_int]                  
+S_diff <- S_pen - cum_surv_calcs[ , ncol(cum_surv_calcs) - 1] #subtract last col to align with penultimate
+
+
+q_sum <- function(x) {
+  tibble(med = median(x),
+         lo = unname(HPDI(x, prob = 0.9)[1]),
+         hi = unname(HPDI(x, prob = 0.9)[2]))
+}
+
+diff_sum <- map_dfr(seq_len(n_coh), function(k) {
+  bind_cols(
+    tibble(year_project = cohorts$year_project[k], project = cohorts$project[k]),
+    q_sum(S_diff[, k]),
+    tibble(S_med = median(S_pen[, k]))
+  )
+}) %>% 
+  left_join(
+    ., 
+    yp_key %>% select(year, year_project, year_project_label, project_label),
+    by = "year_project"
+  )
+
+p_diff <- ggplot(diff_sum, aes(med, reorder(year_project_label, med),
+                               colour = project_label)) +
+  geom_vline(xintercept = 0, linetype = 2) +
+  geom_pointrange(aes(xmin = lo, xmax = hi)) +
+  labs(
+    x = "Difference in Cumulative Survival",
+    y = NULL) +
+  ggsidekick::theme_sleek() +
+  theme(legend.position = "none")
+
+png(here::here("figs", paste("cjs_", file_name, sep = ""), "cohort_cum_phi.png"), 
+    height = 4.5, width = 4, res = 250, units = "in")
+p_diff
+dev.off()
+
+
 ## SLOPE POSTERIORS ------------------------------------------------------------
 
 surv_betas <- as.data.frame(
@@ -764,7 +915,8 @@ surv_betas <- as.data.frame(
     model = "Survival Submodel",
     model2 = "survival",
     par_new = factor(
-      par, labels = c("Date", "Fork Length", "Handling\nInjury", "Hooking\nInjury"))
+      par, 
+      labels = c("Date", "Fork Length", "Handling\nInjury", "Hooking\nInjury"))
   )
 
 injury_betas <- as.data.frame(
@@ -979,7 +1131,6 @@ combo <- expand.grid(h = seq_len(n_injury), j = seq_len(n_injury))  # h varies f
 
 # grid on the date z-scale (not fl_z), including 0, p10 and p90
 date_z_obs <- (det_dat$yday - mean(det_dat$yday)) / sd(det_dat$yday)
-
 date_p10 <- unname(
   (quantile(det_dat$yday, 0.10) - mean(det_dat$yday)) / sd(det_dat$yday)
 )
@@ -1457,45 +1608,10 @@ plot_grid(y_label, p_grid_inj_surv, ncol = 2, rel_widths = c(0.04, 1))
 dev.off()
 
 
-## Evaluate joint posterior of injury effects to identify potential confounds
-# n_injury <- length(unique(det_dat$hook_inj))
-# delta_names <- paste0("delta[", seq_len(n_injury - 1), "]")
-# vars <- c("beta_hook_injury_phi", "beta_hndl_injury_phi",
-#           delta_names, "beta_fl_phi", "beta_date_phi")
-# 
-# inj_mat <- as_draws_matrix(draws)[, vars]
-# inj_df  <- as.data.frame(inj_mat, check.names = FALSE)
-# 
-# # hook vs handling injury effect (joint posterior)
-# ggplot(inj_df, aes(beta_hook_injury_phi, beta_hndl_injury_phi)) +
-#   geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
-#   geom_vline(xintercept = 0, linetype = 2, colour = "grey50") +
-#   geom_point(alpha = 0.12, size = 0.6) +
-#   geom_density_2d(colour = "#A50026", linewidth = 0.4) +
-#   labs(x = "Hook injury effect on phi (logit)",
-#        y = "Handling injury effect on phi (logit)") +
-#   ggsidekick::theme_sleek()
-# 
-# # handling effect vs the shared injury shape (delta)
-# ggplot(inj_df, aes(.data[["delta[2]"]], beta_hndl_injury_phi)) +
-#   geom_hline(yintercept = 0, linetype = 2, colour = "grey50") +
-#   geom_point(alpha = 0.12, size = 0.6) +
-#   labs(x = "delta[1] (share of effect on first step)",
-#        y = "Handling injury effect on phi (logit)") +
-#   ggsidekick::theme_sleek()
-# 
-# # full correlation matrix
-# bayesplot::mcmc_pairs(
-#   inj_mat,
-#   off_diag_args = list(size = 0.4, alpha = 0.1)
-# )
-# 
-# 
-# round(cor(inj_df), 2)
+## COVARIATE SCENARIOS ---------------------------------------------------------
 
-
-## Cumulative survival across scenarios
-
+# compare cumulative survival across covariate scenarios relative to reference
+# scenario with no injuries
 fl_mean <- 0
 date_mean <- 0
 hooksize_mean <- 0
@@ -1513,7 +1629,7 @@ phi_ref <- interval_phi(
 # distribution
 phi_ref_implied <- interval_phi_implied(
   draws_in = draws, det_dat_in = det_dat,
-  fl = fl_mean, date_z = date_mean, 
+  fl = fl_mean, date_z = date_mean 
 )
 
 # FL: 10th percentile FL, FL-implied injury, date/net/hook gap at reference
@@ -1552,16 +1668,16 @@ phi_pess <- interval_phi_implied(
   fl = fl_p10, date_z = date_p10, net_val = 1, hooksize_z = hooksize_p90
 )
 
-scenario_labels <- c("Optimistic", "Reference\nImplied",
+scenario_labels <- c("Optimistic", #"Reference\nImplied",
                      "FL", "Date", "Net", "Hook Size", "Pessimistic")
 scenario_cols <- setNames(
-  rev(RColorBrewer::brewer.pal(7, "RdYlBu")),
+  rev(RColorBrewer::brewer.pal(6, "RdYlBu")),
   scenario_labels
 )
 
 cum_surv_scenarios <- bind_rows(
   cum_surv_penultimate(phi_opt, scenario_labels[1]),
-  cum_surv_penultimate(phi_ref_implied, scenario_labels[2]),
+  # cum_surv_penultimate(phi_ref_implied, scenario_labels[2]),
   cum_surv_penultimate(phi_fl, scenario_labels[3]),
   cum_surv_penultimate(phi_date, scenario_labels[4]),
   cum_surv_penultimate(phi_net, scenario_labels[5]),
@@ -1570,38 +1686,38 @@ cum_surv_scenarios <- bind_rows(
 ) %>%
   mutate(label = factor(label, levels = scenario_labels))
 
-
-cum_phi_scenarios <- ggplot(
-  cum_surv_scenarios,
-  aes(x = label, y = median, fill = label)
-) +
-  geom_pointrange(
-    aes(ymin = lower_90, ymax = upper_90),
-    linewidth = 0.9, size = 0.9, shape = 21
-  ) +
-  scale_fill_manual(values = scenario_cols, guide = "none") +
-  labs(x = NULL, 
-       y = "Cumulative Survival Probability\nto 25 Days Post-release") +
-  ggsidekick::theme_sleek()
-
-png(
-  here::here("figs", paste("cjs_", file_name, sep = ""),
-             "cum_surv_scenarios_penultimate.png"),
-  height = 4, width = 5.5, res = 250, units = "in"
-)
-cum_phi_scenarios
-dev.off()
+# 
+# cum_phi_scenarios <- ggplot(
+#   cum_surv_scenarios,
+#   aes(x = label, y = median, fill = label)
+# ) +
+#   geom_pointrange(
+#     aes(ymin = lower_90, ymax = upper_90),
+#     linewidth = 0.9, size = 0.9, shape = 21
+#   ) +
+#   scale_fill_manual(values = scenario_cols, guide = "none") +
+#   labs(x = NULL, 
+#        y = "Cumulative Survival Probability\nto 25 Days Post-release") +
+#   ggsidekick::theme_sleek()
+#
+# png(
+#   here::here("figs", paste("cjs_", file_name, sep = ""),
+#              "cum_surv_scenarios_penultimate.png"),
+#   height = 4, width = 5.5, res = 250, units = "in"
+# )
+# cum_phi_scenarios
+# dev.off()
 
 
 # as above but calculate as difference relative to reference_implied
 cum_surv_diff <- bind_rows(
   cum_surv_difference(phi_opt, phi_ref, label = scenario_labels[1]),
-  cum_surv_difference(phi_ref_implied, phi_ref, label = scenario_labels[2]),
-  cum_surv_difference(phi_fl, phi_ref, label = scenario_labels[3]),
-  cum_surv_difference(phi_date, phi_ref, label = scenario_labels[4]),
-  cum_surv_difference(phi_net, phi_ref, label = scenario_labels[5]),
-  cum_surv_difference(phi_hook, phi_ref, label = scenario_labels[6]),
-  cum_surv_difference(phi_pess, phi_ref, label = scenario_labels[7])
+  #cum_surv_difference(phi_ref_implied, phi_ref, label = scenario_labels[2]),
+  cum_surv_difference(phi_fl, phi_ref, label = scenario_labels[2]),
+  cum_surv_difference(phi_date, phi_ref, label = scenario_labels[3]),
+  cum_surv_difference(phi_net, phi_ref, label = scenario_labels[4]),
+  cum_surv_difference(phi_hook, phi_ref, label = scenario_labels[5]),
+  cum_surv_difference(phi_pess, phi_ref, label = scenario_labels[6])
 ) %>%
   mutate(label = factor(label, levels = scenario_labels))
 
@@ -1940,11 +2056,6 @@ dev.off()
 
 
 # SURVIVAL SUBMODEL ------------------------------------------------------------
-
-ord_logistic_probs <- function(mu, cuts) {
-  cum_p <- c(plogis(cuts - mu), 1)
-  diff(c(0, cum_p))
-}
 
 injury_labels <- c("Negligible", "Moderate", "Severe")[seq_len(n_injury)] 
 new_fl_seq <- seq(-2.3, 2.4, length = 100)
@@ -2328,308 +2439,4 @@ inj_yp
 dev.off()
 
 
-## SENSITIVITY ANALSIS ---------------------------------------------------------
 
-model_name <- "4.8"
-fig_path <- paste("cjs_", model_name, "_sensitivity", sep = "")
-
-fig_dir <- here::here("figs", fig_path)
-if (!dir.exists(fig_dir)) dir.create(fig_dir, recursive = TRUE)
-
-
-draws_15day <- readRDS(
-  here::here("data", "model_fits", "draws_v4.8_15day.rds")
-)
-draws_25day <- readRDS(
-  here::here("data", "model_fits", "draws_v4.8_25day.rds")
-)
-draws_50day <- readRDS(
-  here::here("data", "model_fits", "draws_v4.8_50day.rds")
-)
-
-
-## calculate cumulative survival of sens analysis relative to reference analysis
-
-cum_surv_foo <- function(draws_in, det_dat_in) {
-  n_occ_minus_1 <- det_dat_in %>% 
-    select(starts_with("det_")) %>% 
-    ncol() - 1
-  
-  draws_phi <- subset_draws(draws_in, variable = c("alpha_phi", "alpha_t_phi"))
-  
-  alpha_phi_draws <- as.vector(draws_phi[, "alpha_phi"])
-  
-  phi_calcs <- matrix(NA, nrow = nrow(draws_phi), ncol = n_occ_minus_1)
-  for (t in 1:n_occ_minus_1) {
-    col_name <- paste0("alpha_t_phi[", t, "]")
-    phi_calcs[, t] <- alpha_phi_draws + draws_phi[, col_name]
-  }
-  
-  # cumulative survival (ignore last stage due to confounding)
-  n_draws <- nrow(phi_calcs)
-  cum_surv_calcs <- matrix(1, nrow = n_draws, ncol = n_occ_minus_1 + 1)
-  
-  for (draw in 1:n_draws) {
-    # Cumulative product of interval survivals
-    cum_surv_calcs[draw, 2:(n_occ_minus_1 + 1)] <- cumprod(
-      plogis(phi_calcs[draw, ])
-      )
-  }
-  
-  cum_surv_calcs <- cbind(
-    rep(1, n_draws),  # Occasion 1: all alive
-    t(apply(plogis(phi_calcs), 1, cumprod))  # Cumulative product for each draw
-  )
-  
-  interval_days <- if (any(grepl("past_day25", colnames(det_dat_in)))) {
-    # for 25 day matrix
-    c(0, 1, 4, 5, 5, 5, 5)  
-  } else if (any(grepl("past_day50", colnames(det_dat_in)))) {
-    # for 50 day matrix
-    c(0, 1, 4, 5, 10, 10, 10, 10)
-  } else if (any(grepl("past_day15", colnames(det_dat_in)))) {
-    # for 15 day matrix
-    c(0, 1, 1, 1, 2, 5, 5)
-  }
-  days_elapsed <- cumsum(interval_days)     # Cumulative days: 0, 1, 6, 11, 16, 21, 26
-  
-  
-  data.frame(
-    occasion = 1:(n_occ_minus_1 + 1),
-    median = apply(cum_surv_calcs, 2, median),
-    lower_90 = apply(cum_surv_calcs, 2, quantile, probs = 0.05),
-    upper_90 = apply(cum_surv_calcs, 2, quantile, probs = 0.95)
-  ) %>% 
-    filter(
-      !occasion > n_occ_minus_1
-    ) %>% 
-    mutate(
-      day = days_elapsed
-    )
-}
-
-cum_surv15 <- cum_surv_foo(
-  draws_in = draws_15day, det_dat_in = det_dat_list[[1]]
-  ) %>% 
-  mutate(
-    category = "sensitivity"
-  )
-cum_surv25 <- cum_surv_foo(
-  draws_in = draws_25day, det_dat_in = det_dat_list[[2]]
-) %>% 
-  mutate(
-    category = "reference"
-  )
-cum_surv50 <- cum_surv_foo(
-  draws_in = draws_50day, det_dat_in = det_dat_list[[3]]
-) %>% 
-  mutate(
-    category = "sensitivity"
-  )
-
-low_sens <- rbind(cum_surv15, cum_surv25) %>% 
-  mutate(
-    model = "15 day"
-  )
-high_sens <- rbind(cum_surv25, cum_surv50) %>% 
-  mutate(
-    model = "50 day"
-  )
-
-color_pal <- c("black", "red")
-names(color_pal) <- unique(low_sens$category)
-
-cum_phi_t_sens <- rbind(low_sens, high_sens) %>% 
-  ggplot(., aes(x = day, y = median)) +
-  geom_pointrange(aes(ymin = lower_90, ymax = upper_90, colour = category),
-                  alpha = 0.6, position = position_dodge(width = 0.75)) +
-  # geom_point(aes(colour = category), size = 3, alpha = 0.6) +
-  scale_color_manual(values = color_pal) +
-  labs(
-    x = "Days Since Tagging",
-    y = "Cumulative Survival Probability"
-  ) +
-  ggsidekick::theme_sleek() +
-  facet_wrap(~ model) +
-  theme(
-    legend.title = element_blank(),
-    legend.position = "top"
-  )
-
-png(here::here("figs", fig_path, "cum_phi_t_sens.png"), 
-    height = 3.75, width = 6.5, res = 250, units = "in")
-cum_phi_t_sens
-dev.off()
-
-
-
-## repeat scenarios used above in reference category, but focus on comparing 
-# among sens analyses
-
-# same individuals are used for all sens analyses so these values shared
-fl_mean <- 0
-date_mean <- 0
-hooksize_p90 <- unname(quantile(det_dat$hook_gap_within, 0.90))
-n_draws <- nrow(draws_15day)
-
-scenario_labels <- c("Reference", "FL", "Date", "Net", "Hook Size",
-                     "Pessimistic")
-
-cum_surv_list <- purrr::map2(
-  list(draws_15day, draws_25day, draws_50day),
-  det_dat_list,
-  function (x, y) {
-    phi_ref <- interval_phi(
-      draws_in = x, det_dat_in = y,
-      fl = fl_mean, date_z = date_mean,
-      hook_eff = rep(0, n_draws), hndl_eff = rep(0, n_draws)
-    )
-    phi_fl <- interval_phi_implied(
-      draws_in = x, det_dat_in = y, fl = fl_p10
-    )
-    phi_date <- interval_phi_implied(
-      draws_in = x, det_dat_in = y, date_z = date_p10
-    )
-    phi_net <- interval_phi_implied(
-      draws_in = x, det_dat_in = y, net_val = 1
-    )
-    phi_hook <- interval_phi_implied(
-      draws_in = x, det_dat_in = y, hooksize_z = hooksize_p90
-    )
-    phi_pess <- interval_phi_implied(
-      draws_in = x, det_dat_in = y,
-      fl = fl_p10, date_z = date_p10, net_val = 1, hooksize_z = hooksize_p90
-    )
-
-    # output 1: summary of each scenario
-    cum_surv_scenarios <- bind_rows(
-      cum_surv_penultimate(phi_ref, scenario_labels[1], summarize = TRUE),
-      cum_surv_penultimate(phi_fl, scenario_labels[2], summarize = TRUE),
-      cum_surv_penultimate(phi_date, scenario_labels[3], summarize = TRUE),
-      cum_surv_penultimate(phi_net, scenario_labels[4], summarize = TRUE),
-      cum_surv_penultimate(phi_hook, scenario_labels[5], summarize = TRUE),
-      cum_surv_penultimate(phi_pess, scenario_labels[6], summarize = TRUE)
-    ) %>%
-      mutate(label = factor(label, levels = scenario_labels))
-
-    # output 2 calculate difference relative to reference and save
-    cum_surv_diff <- bind_rows(
-      cum_surv_difference(phi_fl, phi_ref, label = scenario_labels[2]),
-      cum_surv_difference(phi_date, phi_ref, label = scenario_labels[3]),
-      cum_surv_difference(phi_net, phi_ref, label = scenario_labels[4]),
-      cum_surv_difference(phi_hook, phi_ref, label = scenario_labels[5]),
-      cum_surv_difference(phi_pess, phi_ref, label = scenario_labels[6])
-    ) %>%
-      mutate(label = factor(label, levels = scenario_labels))
-
-    list(
-      scenario_summary = cum_surv_scenarios,
-      difference_summary = cum_surv_diff
-    )
-  }
-)
-
-names(cum_surv_list) <- c("day15", "day25", "day50")
-saveRDS(cum_surv_list,
-        here::here("data", "cumulative_surv_scenarios_sens.rds")
-        )
-
-cum_surv_list <- readRDS(here::here("data", "cumulative_surv_scenarios_sens.rds"))
-
-# read in reference data from above
-
-cum_surv_all <- list(cum_surv_list$day15$scenario_summary %>% 
-       mutate(
-         duration = "15 day"
-       ),
-     cum_surv_list$day50$scenario_summary %>% 
-       mutate(
-         duration = "50 day"
-       ),
-     cum_surv_list$day25$scenario_summary %>% 
-       mutate(
-         duration = "25 day"
-       )
-     ) %>% 
-  bind_rows()
-
-
-scenario_cols <- setNames(
-  rev(RColorBrewer::brewer.pal(6, "RdYlBu")),
-  scenario_labels
-)
-
-cum_phi_scenarios <- ggplot(
-  cum_surv_all,
-  aes(x = duration, y = median, fill = label)
-) +
-  geom_pointrange(
-    aes(ymin = lower_90, ymax = upper_90),
-    linewidth = 0.9, size = 0.9, shape = 21
-  ) +
-  scale_fill_manual(values = scenario_cols, guide = "none") +
-  labs(x = NULL, 
-       y = "Cumulative Survival Probability\n(to penultimate interval)") +
-  ggsidekick::theme_sleek() + 
-  facet_wrap(~label)
-
-png(here::here("figs", fig_path, "cum_phi_scenario.png"), 
-    height = 4.5, width = 5.5, res = 300, units = "in")
-cum_phi_scenarios
-dev.off()
-
-
-cum_phi_reference <- ggplot(
-  cum_surv_all %>% filter(label == "Reference"),
-  aes(x = duration, y = median)
-) +
-  geom_pointrange(
-    aes(ymin = lower_90, ymax = upper_90),
-    linewidth = 0.9, size = 0.9
-  ) +
-  # scale_fill_manual(values = scenario_cols, guide = "none") +
-  labs(x = NULL, 
-       y = "Cumulative Survival Probability\n(to penultimate interval)") +
-  ggsidekick::theme_sleek() 
-
-png(here::here("figs", fig_path, "cum_phi_reference.png"), 
-    height = 4, width = 4, res = 300, units = "in")
-cum_phi_reference
-dev.off()
-
-
-cum_surv_diff <- list(
-  cum_surv_list$day15$difference_summary %>% 
-    mutate(
-      duration = "15 day"
-    ),
-  cum_surv_list$day50$difference_summary %>% 
-    mutate(
-      duration = "50 day"
-    ),
-  cum_surv_list$day25$difference_summary %>% 
-    mutate(
-      duration = "25 day"
-    )
-) %>% 
-  bind_rows()
-
-
-cum_phi_diff <- ggplot(
-  cum_surv_diff,
-  aes(x = duration, y = median, fill = label)
-) +
-  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
-  geom_pointrange(
-    aes(ymin = lower_90, ymax = upper_90),
-    linewidth = 0.7, size = 0.8, shape = 21
-  ) +
-  scale_fill_manual(values = scenario_cols, guide = "none") +
-  facet_wrap(~ label) +
-  labs(x = NULL, y = "Difference from Reference") +
-  ggsidekick::theme_sleek()
-
-png(here::here("figs", fig_path, "cum_phi_difference.png"), 
-    height = 4.5, width = 5.5, res = 300, units = "in")
-cum_phi_diff
-dev.off()

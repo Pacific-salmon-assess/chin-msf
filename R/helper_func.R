@@ -18,6 +18,7 @@ ord_probs_vec <- function(eta, cuts) {
 # Reference: direct effects only
 interval_phi <- function(draws_in, det_dat_in,
                          fl = 0, date_z = 0, hook_eff, hndl_eff) {
+  n_draws <- nrow(draws_in)
   n_occ_minus_1 <- det_dat_in %>% 
     select(starts_with("det_")) %>% 
     ncol() - 1
@@ -47,15 +48,15 @@ interval_phi <- function(draws_in, det_dat_in,
 # General implied-injury function: jointly marginalises over hook and handling 
 # injury given fl, date, net use, and hook gap.
 interval_phi_implied <- function(draws_in, det_dat_in,
-                                 fl = NULL, date_z = 0, net_val = 0,
+                                 fl = NULL, date_z = 0, net_val = NULL,
                                  hooksize_z = 0,
                                  yr_proj = NA_integer_) {
   
   n_occ_minus_1 <- det_dat_in %>%
     select(starts_with("det_")) %>%
     ncol() - 1
-  n_int    <- n_occ_minus_1
-  n_draws  <- nrow(draws_in)
+  n_int <- n_occ_minus_1
+  n_draws <- nrow(draws_in)
   n_injury <- length(unique(det_dat_in$hook_inj))
   
   # Coerce to a plain numeric matrix. A posterior::draws_matrix keeps dimensions when
@@ -95,6 +96,13 @@ interval_phi_implied <- function(draws_in, det_dat_in,
   #  - fl numeric: FL set by intervention (date -> FL link cut)
   fl_d <- if (is.null(fl)) beta_date_fl_draws * date_z else rep_len(fl, n_draws)
   
+  
+  # net use accounting for among project variability (not necessary for 
+  # hook_gap because centered globally)
+  m_net <- mean(det_dat_in$net_use_n)
+  beta_net_btw_draws <- as.vector(draws_in[, "beta_net_hndl_between"])
+  if (is.null(net_val)) net_val <- m_net      # default = average-net-use fish
+  
   delta_draws <- as.matrix(
     draws_in[, paste0("delta[", seq_len(n_injury - 1), "]")]
   )
@@ -123,7 +131,8 @@ interval_phi_implied <- function(draws_in, det_dat_in,
     p_hndl <- ord_logistic_probs(
       beta_date_hndl_draws[d] * date_z +
         beta_fl_hndl_draws[d] * fl_i +
-        beta_net_hndl_draws[d] * net_val,
+        beta_net_hndl_draws[d] * (net_val - m_net) +     # within-project deviation
+        beta_net_btw_draws[d] * m_net,                   # between-project term
       c_hndl_draws[d, ]
     )
     w <- p_hook[combo$h] * p_hndl[combo$j] # length n_injury^2, sums to 1
@@ -156,7 +165,7 @@ interval_phi_implied <- function(draws_in, det_dat_in,
 # phi is confounded with p)
 cum_surv_penultimate <- function(phi_mat, label = NULL, summarize = TRUE) {
   cum_mat <- cbind(
-    rep(1, n_draws),
+    rep(1, nrow(phi_mat)),
     t(apply(phi_mat, 1, cumprod))
   )
   penultimate_col <- ncol(cum_mat) - 1
@@ -190,4 +199,28 @@ cum_surv_difference <- function(phi_mat1, phi_mat2, label = NULL) {
 get1 <- function(nm) unname(as.vector(draws_mat[, nm]))
 getm <- function(prefix, idx) {
   unname(draws_mat[, paste0(prefix, "[", idx, "]"), drop = FALSE])
+}
+
+
+# Marginalised over cutpoint uncertainty; exclude year-project intercepts
+build_fl_probs <- function(beta_draws, cuts_draws, fl_seq) {
+  # Returns long data frame: fl_z × category → median + 90% CI
+  prob_calcs <- array(NA, dim = c(n_draws, length(fl_seq), n_injury))
+  
+  for (i in seq_along(fl_seq)) {
+    mu <- beta_draws * fl_seq[i]   # n_draws-length vector
+    for (d in seq_len(n_draws)) {
+      prob_calcs[d, i, ] <- ord_logistic_probs(mu[d], cuts_draws[d, ])
+    }
+  }
+  
+  do.call(rbind, lapply(seq_len(n_injury), function(k) {
+    data.frame(
+      fl_z = fl_seq,
+      category = k,
+      median = apply(prob_calcs[, , k], 2, median),
+      lower_90 = apply(prob_calcs[, , k], 2, function(x) HPDI(x, prob = 0.9)[1]),
+      upper_90 = apply(prob_calcs[, , k], 2, function(x) HPDI(x, prob = 0.9)[2])
+    )
+  }))
 }

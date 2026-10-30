@@ -90,7 +90,7 @@ cum_surv_foo <- function(draws_in, det_dat_in) {
     ncol() - 1
   
   phi_mat_t <- interval_phi_implied(draws_in, det_dat_in, fl = 0, date_z = 0, 
-                                    net_val = 0, hooksize_z = 0)
+                                    net_val = NULL, hooksize_z = 0)
   
   n_draws <- nrow(phi_mat_t)
   cum_surv_calcs <- matrix(1, nrow = n_draws, ncol = n_occ_minus_1 + 1)
@@ -270,18 +270,19 @@ cum_surv_list <- readRDS(here::here("data", "cumulative_surv_scenarios_sens.rds"
 
 # read in reference data from above
 
-cum_surv_all <- list(cum_surv_list$day15$scenario_summary %>% 
-                       mutate(
-                         duration = "15 day"
-                       ),
-                     cum_surv_list$day50$scenario_summary %>% 
-                       mutate(
-                         duration = "50 day"
-                       ),
-                     cum_surv_list$day25$scenario_summary %>% 
-                       mutate(
-                         duration = "25 day"
-                       )
+cum_surv_all <- list(
+  cum_surv_list$day15$scenario_summary %>% 
+    mutate(
+      duration = "15 day"
+    ),
+  cum_surv_list$day50$scenario_summary %>% 
+    mutate(
+      duration = "50 day"
+    ),
+  cum_surv_list$day25$scenario_summary %>% 
+    mutate(
+      duration = "25 day"
+    )
 ) %>% 
   bind_rows()
 

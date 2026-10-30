@@ -1813,10 +1813,13 @@ dev.off()
 
 # shared objects
 n_proj <- length(unique(det_dat$project_n))
+n_injury <- length(unique(det_dat$hook_inj))
 injury_labels <- c("Negligible", "Moderate", "Severe")[seq_len(n_injury)] 
 new_fl_seq <- seq(min(det_dat$fl_z), max(det_dat$fl_z), length = 100)
 n_draws <- nrow(draws)
-n_injury <- length(unique(det_dat$hook_inj))
+m_net   <- mean(det_dat$net_use_n)
+net_vec <- c(-m_net, 1 - m_net) # within-project deviations: no net, net
+net_labels <- c("No", "Yes")
 
 # parameter posteriors
 beta_fl_hook_draws <- as.vector(draws[, "beta_fl_hook"])
@@ -1832,7 +1835,6 @@ alpha_proj_hndl_draws <- as.matrix(
 beta_gap_hook_draws <- as.vector(draws[, "beta_gap_hook_within"])
 beta_fl_hook_draws  <- as.vector(draws[, "beta_fl_hook"])
 beta_int_hook_draws <- as.vector(draws[, "beta_int_hook"])
-
 
 # fork length predictions
 fl_probs_hook <- build_fl_probs(beta_fl_hook_draws, c_hook_draws, new_fl_seq) |>
@@ -1864,6 +1866,29 @@ inj_fl_probs_hook <- ggplot(
     expand = c(0, 0)
   ) +
   theme(legend.position = "top")
+
+inj_fl_probs_hndl <- ggplot(
+  fl_probs_hndl,
+  aes(x = fl, y = median,
+      colour = injury_label, fill = injury_label)
+) +
+  geom_ribbon(aes(ymin = lower_90, ymax = upper_90), alpha = 0.2, colour = NA) +
+  geom_line(linewidth = 0.9) +
+  scale_y_continuous(limits = c(0, 1), labels = scales::percent_format(1)) +
+  labs(
+    x = "Fork Length",
+    y = "P(injury = k)",
+    colour = "Handling Injury Severity",
+    fill = "Handling Injury Severity"
+  ) +
+  ggsidekick::theme_sleek() +
+  scale_fill_viridis_d() +
+  scale_colour_viridis_d() +
+  scale_x_continuous(
+    expand = c(0, 0)
+  ) +
+  theme(legend.position = "top")
+
 
 
 # visualize effect of hook gap and hook gap:fl interaction on hooking injuries
@@ -2050,6 +2075,12 @@ hook_gap_median <- ggplot(
 
 
 ## net effect on handling injuries
+prob_calcs_net <- array(NA, dim = c(n_draws, 2, n_injury))
+for (g in 1:2) {
+  mu <- beta_net_hndl_draws * net_vec[g] + beta_net_btw_draws * m_net
+  prob_calcs_net[, g, ] <- ord_probs_vec(mu, c_hndl_draws)
+}
+
 net_probs_hndl <- do.call(
   rbind, lapply(
     seq_len(n_injury), function(k) {
@@ -2082,32 +2113,45 @@ net_hndl_inj <- ggplot(
                   position = position_dodge(width = 0.75)) +
   scale_fill_viridis_d() +
   scale_y_continuous(limits = c(0, 1), labels = scales::percent_format(1)) +
-  labs(x = NULL, y = "P(injury = k)", fill = "Injury Severity") +
+  labs(x = "Net Use", y = "P(injury = k)", fill = "Injury Severity") +
   ggsidekick::theme_sleek() +
   theme(legend.position = "top")
 
 
 
 # build composite for main text
-p_grid <- plot_grid(
+p_grid_hook <- plot_grid(
   inj_fl_probs_hook + 
     theme(legend.position = "none", axis.title.y = element_blank()),
   hook_gap_median + 
     theme(legend.position = "none", axis.title.y = element_blank()),
+  nrow = 2
+)
+y_label_hook <- ggdraw() +
+  draw_label("P(Hooking Injury = k)", size = 12, angle = 90)
+p_grid_hook2 <- plot_grid(y_label_hook, p_grid_hook, ncol = 2, 
+                          rel_widths = c(0.08, 1))
+
+p_grid_hndl <- plot_grid(
+  inj_fl_probs_hndl + 
+    theme(legend.position = "none", axis.title.y = element_blank()),
   net_hndl_inj + 
     theme(legend.position = "none", axis.title.y = element_blank()),
-  ncol = 1
+  nrow = 2
 )
+y_label_hndl <- ggdraw() +
+  draw_label("P(Handling Injury = k)", size = 12, angle = 90)
+p_grid_hndl2 <- plot_grid(y_label_hndl, p_grid_hndl, ncol = 2, 
+                          rel_widths = c(0.08, 1))
 
-y_label <- ggdraw() + draw_label("P(injury = k)", size = 12, angle = 90)
-p_grid2 <- plot_grid(y_label, p_grid, ncol = 2, rel_widths = c(0.04, 1))
+p_grid2 <- plot_grid(p_grid_hook2, p_grid_hndl2, ncol = 2)
 
 inj_legend <- get_legend(net_hndl_inj)
 
 
 png(here::here("figs", paste("cjs_", file_name, sep = ""), 
                "inj_submodel_main.png"),
-    height = 7.75, width = 4, res = 250, units = "in")
+    height = 6, width = 6, res = 250, units = "in")
 plot_grid(inj_legend, p_grid2, ncol = 1, rel_heights = c(0.1, 1))
 dev.off()
 

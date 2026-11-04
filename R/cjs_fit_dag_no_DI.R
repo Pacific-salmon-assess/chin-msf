@@ -114,7 +114,7 @@ det_dat_long <- det_dat %>%
 ## FIT -------------------------------------------------------------------------
 
 
-file_names <- paste("v4.6", c("15day", "25day", "50day"), sep = "_") #v4.6_25day
+file_names <- paste("v4.8", c("15day", "25day", "50day"), sep = "_") #v4.6_25day
 
 fit_foo <- function(det_dat, mod_name = "v4.6") {
   y <- det_dat %>%
@@ -124,7 +124,7 @@ fit_foo <- function(det_dat, mod_name = "v4.6") {
     as.matrix()
   
   stan_data <- list(
-    nind = length(unique(det_dat$fish)),
+    nind = nrow(det_dat),
     y = y,
     n_occasions = ncol(y),
     n_yr_proj = length(unique(det_dat$year_project_n)),
@@ -144,10 +144,11 @@ fit_foo <- function(det_dat, mod_name = "v4.6") {
     sg_terminal = det_dat$sg_terminal + 1
   )
   
-  model_file <- here::here("stan", "msf-cjs-v4.6.stan")
+  model_file <- here::here(
+    "stan", paste("msf-cjs-", mod_name, ".stan", sep = "")
+  )
   mod <- cmdstan_model(model_file)
   
-  # TODO: bump up sampling for final run
   fit <- mod$sample(
     data = stan_data,
     chains = 6,
@@ -160,11 +161,11 @@ fit_foo <- function(det_dat, mod_name = "v4.6") {
   return(fit)
 }
 
-fit_50day <- fit_foo(det_dat_list$det_mat_50, mod_name = "v4.6")
+fit_50day <- fit_foo(det_dat_list$det_mat_50, mod_name = "v4.8")
 
 draws <- fit_50day$draws(format = "draws_matrix")
 
-file_name <- "v4.6_50day_no_disc_isl"
+file_name <- "v4.8_50day_no_disc_isl"
 
 # save draws
 saveRDS(draws,

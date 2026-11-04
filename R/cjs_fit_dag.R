@@ -207,7 +207,7 @@ file_name <- file_names[2]
 draws <- readRDS(here::here("data", "model_fits", 
                             paste("draws_", file_name, ".rds", sep = "")))
 
-
+n_draws <- nrow(draws)
 n_yr_proj <- length(unique(det_dat$year_project_n))
 n_occ_minus_1 <- length(det_colnames) - 1
 
@@ -469,7 +469,6 @@ phi_mat_t <- interval_phi_implied(draws, det_dat, fl = 0, date_z = 0,
                                   net_val = NULL, hooksize_z = 0)
 
 
-n_draws <- nrow(phi_mat_t)
 cum_surv_calcs <- matrix(1, nrow = n_draws, ncol = n_occ_minus_1 + 1)
 
 cum_surv_calcs <- cbind(
@@ -782,7 +781,6 @@ dev.off()
 
 ## CONDITIONAL SURVIVAL PREDICTIONS --------------------------------------------
 
-n_draws <- nrow(draws)
 n_injury <- length(unique(det_dat$hook_inj))
 
 # shared pars
@@ -1455,23 +1453,23 @@ phi_pess <- interval_phi_implied(
   fl = fl_p10, date_z = date_p10, net_val = 1, hooksize_z = hooksize_p90
 )
 
-scenario_labels <- c("Optimistic", #"Reference\nImplied",
-                     "FL", "Date", "Net", "Hook Size", "Pessimistic")
+scenario_labels <- c( #"Reference\nImplied",
+                     "FL", "Date", "Net", "Hook Size", "Pessimistic", "Optimistic")
 scenario_cols <- setNames(
-  rev(RColorBrewer::brewer.pal(6, "RdYlBu")),
+  # rev(RColorBrewer::brewer.pal(6, "RdYlBu")),
+  c(rep("black", times = 4), "red", "blue"),
   scenario_labels
 )
 
 
-# as above but calculate as difference relative to reference_implied
 cum_surv_diff <- bind_rows(
-  cum_surv_difference(phi_opt, phi_ref, label = scenario_labels[1]),
+  cum_surv_difference(phi_opt, phi_ref, label = scenario_labels[6]),
   #cum_surv_difference(phi_ref_implied, phi_ref, label = scenario_labels[2]),
-  cum_surv_difference(phi_fl, phi_ref, label = scenario_labels[2]),
-  cum_surv_difference(phi_date, phi_ref, label = scenario_labels[3]),
-  cum_surv_difference(phi_net, phi_ref, label = scenario_labels[4]),
-  cum_surv_difference(phi_hook, phi_ref, label = scenario_labels[5]),
-  cum_surv_difference(phi_pess, phi_ref, label = scenario_labels[6])
+  cum_surv_difference(phi_fl, phi_ref, label = scenario_labels[1]),
+  cum_surv_difference(phi_date, phi_ref, label = scenario_labels[2]),
+  cum_surv_difference(phi_net, phi_ref, label = scenario_labels[3]),
+  cum_surv_difference(phi_hook, phi_ref, label = scenario_labels[4]),
+  cum_surv_difference(phi_pess, phi_ref, label = scenario_labels[5])
 ) %>%
   mutate(label = factor(label, levels = scenario_labels))
 
@@ -1483,7 +1481,8 @@ png(
 )
 ggplot(
   cum_surv_diff,
-  aes(x = label, y = median, fill = label)
+  aes(x = label, y = median, fill = label
+      )
 ) +
   geom_pointrange(
     aes(ymin = lower_90, ymax = upper_90),
@@ -1506,7 +1505,8 @@ cs_list <- list(
   cum_surv_penultimate(phi_date, summarize = FALSE), 
   cum_surv_penultimate(phi_net, summarize = FALSE), 
   cum_surv_penultimate(phi_hook, summarize = FALSE), 
-  cum_surv_penultimate(phi_pess, summarize = FALSE)
+  cum_surv_penultimate(phi_pess, summarize = FALSE),
+  cum_surv_penultimate(phi_opt, summarize = FALSE)
 )
 
 
@@ -1519,6 +1519,12 @@ purrr::map(
   cs_list,
   ~ length(which(.x > 0.80)) / length(.x)
 )
+
+purrr::map(
+  cs_list,
+  median
+)
+
 
 
 # check net injury effects

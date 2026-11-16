@@ -1512,12 +1512,12 @@ cs_list <- list(
 
 purrr::map(
   cs_list,
-  ~ length(which(.x > 0.87)) / length(.x)
+  ~ length(which(.x > 0.877)) / length(.x)
   )
 
 purrr::map(
   cs_list,
-  ~ length(which(.x > 0.80)) / length(.x)
+  ~ length(which(.x > 0.85)) / length(.x)
 )
 
 purrr::map(

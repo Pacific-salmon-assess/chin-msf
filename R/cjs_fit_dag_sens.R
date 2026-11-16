@@ -168,7 +168,7 @@ cum_phi_t_sens <- rbind(low_sens, high_sens) %>%
   geom_pointrange(aes(ymin = lower_90, ymax = upper_90, colour = category),
                   alpha = 0.8, position = position_dodge(width = 0.75)) +
   geom_hline(aes(yintercept = 0.87), lty = 3) +
-  geom_hline(aes(yintercept = 0.8), lty = 2) +
+  geom_hline(aes(yintercept = 0.85), lty = 2) +
   scale_color_manual(values = color_pal) +
   labs(
     x = "Days Since Tagging",
@@ -359,7 +359,7 @@ phi_ref_15 <- interval_phi_implied(
 )
 mat_15 <- cum_surv_penultimate(phi_ref_15, summarize = FALSE) 
 length(which(mat_15 > 0.87)) / length(mat_15)
-length(which(mat_15 > 0.80)) / length(mat_15)
+length(which(mat_15 > 0.85)) / length(mat_15)
 
 phi_ref_50 <- interval_phi_implied(
   draws_in = draws_50day, det_dat_in = det_dat_list[[3]],
@@ -367,5 +367,5 @@ phi_ref_50 <- interval_phi_implied(
 )
 mat_50 <- cum_surv_penultimate(phi_ref_50, summarize = FALSE) 
 length(which(mat_50 > 0.87)) / length(mat_50)
-length(which(mat_50 > 0.80)) / length(mat_50)
+length(which(mat_50 > 0.85)) / length(mat_50)
 

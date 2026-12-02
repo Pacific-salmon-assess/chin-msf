@@ -60,8 +60,8 @@ transformed data {
   array[nind] int<lower=0,upper=n_occasions> last;
   array[nind] int<lower=0,upper=n_occasions> harvest_t;  // occasion of confirmed harvest (code 3); 0 = none
 
-  // Harvest-interval switch (edit and recompile for sensitivity run).
-  // 1 = fish contributes phi and (1 - psi) for the interval ending at the harvest occasion (v4.7).
+  // Harvest-interval switch 
+  // 1 = fish contributes phi and (1 - psi) for the interval ending at the harvest occasion.
   // 0 = fish is censored at harvest_t - 1 (no terms for the interval ending at harvest).
   int<lower=0,upper=1> include_harvest_interval = 1;
 
@@ -314,7 +314,7 @@ model {
       // CASE 0: Confirmed harvest mortality (right-censored)
       // Fish survived and did not exit alive in all intervals before harvest_time.
       // No mortality density is assigned to the harvest event itself: the individual
-      // simply contributes phi and (1-psi) terms through the interval in which it was
+      // contributes phi and (1-psi) terms through the interval in which it was
       // harvested, then drops out of the likelihood (right-censored). No detection or
       // chi term is included at or after the harvest occasion.
       for (t in (f + 1):(harvest_time - 1)) {
@@ -329,7 +329,7 @@ model {
         }
       }
       // Interval leading to harvest: survived and did not exit; right-censored thereafter.
-      // Controlled by include_harvest_interval (1 = v4.7 behaviour; 0 = censor at harvest_time - 1).
+      // Controlled by include_harvest_interval 
       if (include_harvest_interval == 1) {
         lp += log(phi[i, harvest_time - 1]);
         lp += log(1 - psi[i, harvest_time - 1]); // harvest and live exit are competing outcomes
@@ -338,7 +338,6 @@ model {
     } else if (exited == 1) {
       // CASE 1: Live exit was observed
       // State is fully known: alive-in-system from f to exit_time-1, exited at exit_time.
-      // Accumulate phi, (1-psi), and detection terms in a single pass.
 
       for (t in (f + 1):(exit_time - 1)) {
         // Interval t-1 -> t: survived and did not exit
@@ -361,7 +360,7 @@ model {
       lp += log(p[i, exit_time]);
 
     } else {
-      // CASE 2: No exit observed - need to marginalize
+      // CASE 2: No exit observed - marginalize
       // Build chi: P(never seen again | alive and in system at t)
       // Masked occasions (y == -1, receiver absent) have effective detection probability 0,
       // consistent with the observed-segment treatment below.
@@ -379,13 +378,12 @@ model {
 
       // Observations from first+1 to last
       // The individual is known to be alive-in-system at l (detected there),
-      // so survival and non-exit must have occurred over every interval,
-      // regardless of whether the receiver was present at intermediate occasions.
+      // so survival and non-exit must have occurred over every interval.
       for (t in (f + 1):l) {
         // State terms: always accumulated (state is known from bracketing detections)
         lp += log(phi[i, t - 1]);      // Survived interval t-1 -> t
         lp += log(1 - psi[i, t - 1]);  // Did not exit over interval t-1 -> t
-        // Detection term: only when receiver was present
+        // Detection term
         if (y[i, t] != -1) {
           if (y[i, t] == 1) {
             lp += log(p[i, t]);
@@ -396,7 +394,6 @@ model {
       }
 
       // Not seen after last detection: chi[l] = P(never seen after l | alive in system at l)
-      // (chi[n_occasions] = 1, so the guard is a no-op safeguard for l == n_occasions)
       if (l < n_occasions) {
         lp += log(chi[l]);
       }
@@ -427,7 +424,7 @@ generated quantities {
     y_rep[i, f] = 1;
 
     for (t in (f + 1):n_occasions) {
-      // Effective detection probability: 0 when receiver absent (masked in data)
+      // Effective detection probability: 0 when receiver absent
       real p_eff = (y[i, t] == -1) ? 0.0 : p[i, t];
 
       if (z == 1) {

@@ -82,7 +82,6 @@ study_area
 # load receivers - remove 2019 deployments
 #clean
 
-
 rec <- readRDS(here::here(
   "data", "psl_ase_master_rec_list.RDS"
 ))$rec_all
@@ -434,24 +433,24 @@ ggsave(
 
 
 
-det_dat <- readRDS(here::here("data", "detections_all.RDS"))
-View(det_dat)
-unique(rec$receiver_sn)
-
-
-library(lubridate)
-
-pit_arrays <- det_dat %>%
-  filter(year(date_time) >= 2024)
-pit_arrays <- pit_arrays %>%
-  filter(region == "columbia")
-
-View(pit_arrays)
-
-unique(pit_arrays$region)
-
-rec_filtered <- rec %>%
-  filter(!grepl("vr", receiver_sn, ignore.case = TRUE))
-View(rec_filtered)
-
-View(rec %>% filter(pit == "yes"))
+# det_dat <- readRDS(here::here("data", "detections_all.RDS"))
+# View(det_dat)
+# unique(rec$receiver_sn)
+# 
+# 
+# library(lubridate)
+# 
+# pit_arrays <- det_dat %>%
+#   filter(year(date_time) >= 2024)
+# pit_arrays <- pit_arrays %>%
+#   filter(region == "columbia")
+# 
+# View(pit_arrays)
+# 
+# unique(pit_arrays$region)
+# 
+# rec_filtered <- rec %>%
+#   filter(!grepl("vr", receiver_sn, ignore.case = TRUE))
+# View(rec_filtered)
+# 
+# View(rec %>% filter(pit == "yes"))

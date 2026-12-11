@@ -8,244 +8,12 @@ library(readxl)
 library(sf)
 library(janitor)
 library(ggplot2)
-install.packages("wesanderson")
-library(wesanderson)
-library(RColorBrewer)
-install.packages("viridis")  # For full viridis package with ggplot integrations
-library(viridis)
 library(scales)
 library(forcats)
 library(sidekick)
-install.packages("lares")
-library(lares)
-
-#-------------------------------
-chin <- readRDS(here::here("data", "msf_psl_clean.RDS"))
-
-#check out na's
-sum(is.na(chin$cu_prob))
-View(chin[is.na(chin$cu_prob), ])
-
-chin_clean <- chin%>%
-  filter(project != "cr-jdf") %>%
-  mutate(project = recode(project,
-                          "cr-bute" = "Bute Inlet",
-                          "cr-bam"  = "Barkley Sound",
-                          "msf"     = "Central JDF",
-                          "cr"      = "Discovery Islands",
-                          "cr-psc"  = "Eastern JDF"
-  ))
-
-nrow(chin)
-nrow(chin_clean)
-
-#---------------------------------------------------------------------------------------
-#---------------------------------------------------------------------------------------
-#loop for individial project----------
-
-library(dplyr)
-library(forcats)
-library(ggplot2)
-library(patchwork)
 
 
-# Step 1: compute proportions within each project
-cu_contributions_chin <- chin_clean %>%
-  filter(!is.na(cu_name), !is.na(cu_prob), !is.na(project)) %>%
-  mutate(cu_prob = cu_prob / 100) %>%
-  group_by(project, cu_name, agg_name) %>%
-  summarise(total_prob = sum(cu_prob, na.rm = TRUE), .groups = "drop") %>%
-  group_by(project) %>%                                   # <- normalize within project
-  mutate(proportion = total_prob / sum(total_prob)) %>%
-  ungroup()
-
-# Step 2: lump small contributions into "Other", per project
-cu_contributions_chin2 <- cu_contributions_chin %>%
-  mutate(cu_name = if_else(proportion < 0.02, "Other", cu_name)) %>%
-  group_by(project, cu_name, agg_name) %>%
-  summarise(proportion = sum(proportion), .groups = "drop")
-
-# Step 3: build one plot per project in a loop
-projects <- unique(cu_contributions_chin2$project)
-
-plot_list <- lapply(projects, function(p) {
-  df <- cu_contributions_chin2 %>%
-    filter(project == p) %>%
-    mutate(cu_name = reorder(cu_name, proportion))
-  
-  n_bars <- n_distinct(df$cu_name)
-  bar_width <- if (n_bars == 1) 0.3 else 0.9   # narrower bar only when there's just one CU
-  
-  ggplot(df, aes(x = fct_rev(cu_name), y = proportion, fill = agg_name)) +
-    geom_bar(stat = "identity", width = bar_width) +
-    scale_fill_viridis_d(option = "D", name = "Stock Aggregate",
-                         labels = function(x) stringr::str_wrap(x, width = 20)) +
-    scale_x_discrete(labels = function(x) stringr::str_wrap(x, width = 18)) +
-    labs(title = p, x = "Conservation Unit (CU)", y = "Proportion of Contribution") +
-    theme_minimal(base_size = 14) +
-    theme(
-      axis.title.x     = element_text(margin = margin(t = 15)),
-      axis.text.x      = element_text(angle = 45, hjust = 1, size = 11),
-      panel.grid       = element_blank(),
-      axis.line        = element_line(color = "black"),
-      plot.background  = element_rect(fill = "white", color = NA),
-      plot.margin      = margin(t = 10, r = 20, b = 20, l = 60),
-      axis.ticks       = element_line(color = "black"),
-      axis.ticks.length = unit(3, "pt"),
-      legend.position   = c(0.82, 0.65),
-      legend.background = element_rect(fill = "white", color = "grey70"),
-      legend.key        = element_rect(fill = "white")
-    ) +
-    scale_y_continuous(labels = scales::percent_format(), expand = c(0, 0))
-})
-
-names(plot_list) <- projects
-
-windows(width = 10, height = 7)
-plot_list[["Central JDF"]]        
-plot_list[["Discovery Islands"]]  
-plot_list[["Bute Inlet"]]         
-plot_list[["Barkley Sound"]]      
-
-# Step 4: combine into one composite figure with a single shared legend
-combined_plot <- wrap_plots(plot_list, ncol = 2) +
-  plot_layout(guides = "collect") &
-  theme(legend.position = "right")
-
-
-combined_plot
-
-
-purrr::iwalk(plot_list, ~ggsave(
-  filename = here::here("figs", paste0("cu_bar_", .y, ".png")),
-  plot = .x,
-  dpi = 300,
-  width = 10,
-  height = 7,
-  units = "in",
-  bg = "white"
-))
-
-#ADJUST to Agg level -----------------------------------------------------------------
-
-library(dplyr)
-library(ggplot2)
-library(viridis)
-library(patchwork)
-
-table(chin_clean$agg_name, useNA = "always")
-chin_clean <- chin_clean %>% 
-  filter(!is.na(agg))
-
-View(chin_clean %>% 
-  filter(is.na(agg_name)))
-
-View(chin_clean)
-
-# ---- Step 1: compute proportions within each project, at the aggregate level ----
-agg_contributions_chin <- chin_clean %>%
-  filter(!is.na(agg_name), !is.na(agg_prob), !is.na(project)) %>%
-  mutate(agg_prob = agg_prob / 100) %>%
-  group_by(project, agg_name) %>%
-  summarise(total_prob = sum(agg_prob, na.rm = TRUE), .groups = "drop") %>%
-  group_by(project) %>%
-  mutate(proportion = total_prob / sum(total_prob)) %>%
-  ungroup()
-
-# # ---- Step 2: lump small contributions into "Other", per project ----
-# agg_contributions_chin2 <- agg_contributions_chin %>%
-#   mutate(agg_name = if_else(proportion < 0.00, "Other", agg_name)) %>%
-#   group_by(project, agg_name) %>%
-#   summarise(proportion = sum(proportion), .groups = "drop")
-
-# ---- Step 3: single source of truth for renaming -- CONFIRM before running ----
-agg_name_lookup <- c(
-  "Col"                                      = "Columbia",                                # confirm
-  "ECVI"                                     = "East Coast\nVancouver Island",
-  "Fraser"                                   = "Fraser River",
-  "Other"                                    = "Other",
-  "PugetSo"                                  = "Puget Sound",
-  "SOMN"                                     = "Southern Mainland",                        # confirm
-  "Southern Mainland-Southern Fjords_FA_0.x" = "Southern Mainland\nSouthern Fjords",
-  "WCVI"                                     = "West Coast Vancouver Island"
-)
-
-# apply the SAME lookup to both the data and the color names -- guarantees they match
-agg_contributions_chin2 <- agg_contributions_chin2 %>%
-  mutate(agg_name_full = unname(agg_name_lookup[agg_name]))
-
-all_aggs   <- sort(unique(agg_contributions_chin2$agg_name_full))
-agg_colors <- setNames(viridis(length(all_aggs), option = "D"), all_aggs)
-
-# safety check -- should return character(0) if everything matches
-setdiff(unique(agg_contributions_chin2$agg_name_full), names(agg_colors))
-
-# ---- Step 4: build one plot per project ----
-projects <- unique(agg_contributions_chin2$project)
-
-plot_list_agg <- lapply(projects, function(p) {
-  df <- agg_contributions_chin2 %>%
-    filter(project == p) %>%
-    mutate(
-      x_order  = reorder(agg_name_full, proportion),           # bars: only present categories, ordered by size
-      fill_var = factor(agg_name_full, levels = all_aggs)       # legend: ALL categories always defined
-    )
-  
-  n_bars <- n_distinct(df$agg_name_full)
-  bar_width <- if (n_bars == 1) 0.3 else 0.9
-  
-  ggplot(df, aes(x = fct_rev(x_order), y = proportion, fill = fill_var)) +
-    geom_bar(stat = "identity", width = bar_width) +
-    scale_fill_manual(
-      name = "Stock Aggregate",
-      values = agg_colors,
-      breaks = all_aggs,
-      drop = FALSE
-    ) +
-    scale_x_discrete(labels = function(x) stringr::str_wrap(x, width = 18)) +
-    labs(title = p, x = "Stock Aggregate", y = "Proportion of Contribution") +
-    theme_minimal(base_size = 14) +
-    theme(
-      axis.title.x      = element_text(margin = margin(t = 15)),
-      axis.text.x       = element_text(angle = 45, hjust = 1, size = 11),
-      panel.grid        = element_blank(),
-      axis.line         = element_line(color = "black"),
-      plot.background   = element_rect(fill = "white", color = NA),
-      plot.margin       = margin(t = 10, r = 20, b = 20, l = 60),
-      axis.ticks        = element_line(color = "black"),
-      axis.ticks.length = unit(3, "pt"),
-      legend.position    = "right"
-    ) +
-    scale_y_continuous(labels = scales::percent_format(), expand = c(0, 0))
-})
-
-names(plot_list_agg) <- projects
-
-windows(width = 10, height = 7)
-plot_list_agg[["Central JDF"]]
-plot_list_agg[["Discovery Islands"]]
-plot_list_agg[["Bute Inlet"]]
-plot_list_agg[["Barkley Sound"]]
-
-# ---- Step 5: combined figure with shared legend ----
-combined_plot_agg <- wrap_plots(plot_list_agg, ncol = 2) +
-  plot_layout(guides = "collect") &
-  theme(legend.position = "right")
-combined_plot_agg
-
-# ---- Step 6: save individual project plots ----
-purrr::iwalk(plot_list_agg, ~ggsave(
-  filename = here::here("figs", paste0("agg_bar_", gsub("[^A-Za-z0-9_-]", "_", .y), ".png")),
-  plot = .x,
-  dpi = 300,
-  width = 10,
-  height = 7,
-  units = "in",
-  bg = "white"
-))
-
-
-#_----------------------------------------------------------------------------------------
+#----------------------------------------------------------------------------------------
 #Fork length
 chin <- readRDS(here::here("data", "msf_psl_clean.RDS"))
 
@@ -731,25 +499,25 @@ summary_table <- chin %>%
 View(summary_table)
 
 
-
-
-library(stringr)
-
-projects <- chin_bio %>% filter(!is.na(project)) %>% distinct(project) %>% pull(project)
-
-col_order <- c("stock_group", unlist(lapply(projects, function(p) c(paste0("n_", p), paste0("prop_", p)))))
-
-stock_by_project3 <- stock_by_project3 %>%
-  select(all_of(col_order))
-
-View(stock_by_project3)
-
-
-#landing morts
-
-chin <- readRDS(here::here("data", "msf_psl_clean.RDS"))
-
-landing_morts <- chin %>%
-  filter(acoustic %in% c("46183", "47272", "1256", "1257", "11111", "22222", "33333"))
-
-View(landing_morts)
+# 
+# 
+# library(stringr)
+# 
+# projects <- chin_bio %>% filter(!is.na(project)) %>% distinct(project) %>% pull(project)
+# 
+# col_order <- c("stock_group", unlist(lapply(projects, function(p) c(paste0("n_", p), paste0("prop_", p)))))
+# 
+# stock_by_project3 <- stock_by_project3 %>%
+#   select(all_of(col_order))
+# 
+# View(stock_by_project3)
+# 
+# 
+# #landing morts
+# 
+# chin <- readRDS(here::here("data", "msf_psl_clean.RDS"))
+# 
+# landing_morts <- chin %>%
+#   filter(acoustic %in% c("46183", "47272", "1256", "1257", "11111", "22222", "33333"))
+# 
+# View(landing_morts)

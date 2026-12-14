@@ -1,8 +1,8 @@
-# Chinook Catchability Estimates
+# Chinook Salmon Post-Release Survival Rate Estimates
 
 Data and code to estimate post-release mortality rates from southern BC marine recreational fisheries targetting Chinook salmon. Based on acoustic telemetry data collected by UBC (Hinch lab) and DFO. 
 
-Associated with *Body size, seasonality, and capture practices, not location, drive post-release survival in Chinook salmon recreational fisheries*, submitted to Ecological Applications. 
+Associated with *Survival of Chinook salmon released from marine recreational fisheries: a multi-year, broad spatial scale acoustic telemetry assessment*, submitted to Ecological Applications. 
 
 Scripts located in R directory and stan models in stan directory.
 
